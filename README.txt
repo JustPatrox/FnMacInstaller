@@ -2,7 +2,7 @@ FnMacInstaller
 
 1. Drag FnMacInstaller.app to Applications.
 2. Eject this disk image and open FnMacInstaller from Applications.
-3. Drop your original Fortnite 44.00 KBM IPA onto the window.
+3. Drop a tested Fortnite 44.00 KBM IPA (original or corrected) onto the window.
 4. The default output is /Applications/Fortnite.app. Choose Output… can change it.
 5. Choose Open, Open Folder or Done when installation finishes.
 
@@ -36,3 +36,8 @@ startup Apple ID prompts. Apple IAP is unavailable; no receipt or purchase is fa
 To force an immediate compatibility check after closing Fortnite:
 open -n /Applications/Fortnite.app --args --check-updates
 Only patch components are downloaded, not the IPA or game assets.
+
+Version 1.5.3 accepts Fortnite-44.00_KBM_fixed.ipa by its exact executable hash.
+For game-side fixes included in that IPA, install it with the updated installer.
+The automatic compatibility update does not replace the embedded game executable
+or third-party libraries. Successful online matches are not verified by our tests.

@@ -6,7 +6,13 @@
 
 Get the **DMG** from [Releases](https://github.com/JustPatrox/FnMacInstaller/releases/latest). Drag **FnMacInstaller.app → Applications**, then open it.
 
-Supply your original **Fortnite 44.00 KBM IPA**. The tested executable is checked by SHA-256; other/repatched builds are rejected rather than patched at guessed offsets. Default destination: **`/Applications/Fortnite.app`**. Existing applications are never overwritten; collisions get a numbered name.
+Supply a tested **Fortnite 44.00 KBM IPA**, either the original or **Fortnite-44.00_KBM_fixed.ipa**. Both executable identities are checked by exact SHA-256; unknown/reprepared builds are rejected rather than patched at guessed offsets. Default destination: **`/Applications/Fortnite.app`**. Existing applications are never overwritten; collisions get a numbered name.
+
+### Corrected 44.00 IPA
+
+Version 1.5.3 accepts the supplied corrected IPA without removing the executable-hash or expected-byte checks. It packages the components already included in that IPA; it does not implement or modify an upstream instruction-fingerprint fix. Local extraction, compatibility preparation and signature verification are tested, not a successful online match.
+
+To use game-side changes from the corrected IPA, update the installer and install that IPA. The compatibility auto-updater intentionally preserves the embedded game and cannot deliver changes to its executable or bundled third-party libraries. No IPA or game library is distributed in our GitHub release.
 
 ## Features
 
@@ -51,7 +57,7 @@ The original iOS code may start `SKReceiptRefreshRequest` automatically. That AP
 ## Requirements and status
 
 - Apple Silicon. Tested locally on an **M4 / macOS 27**; other hardware/OS versions are not verified.
-- The exact decrypted Fortnite 44.00 KBM build accepted by the installer.
+- One of the two exact decrypted Fortnite 44.00 KBM executables in `Sources/SupportedBuilds.swift` (original or corrected IPA).
 - APFS destination for automatic compatibility updates.
 - Local ad-hoc signing uses **no Apple ID, Sideloadly or PlumeImpactor**. This remains a **sideloaded installation**, not an unsigned app or an official native Mac build.
 - No global macOS protections are disabled. The audio fix is playback-only; microphone/voice chat are not enabled. A new installation may ask for Epic sign-in.
@@ -75,7 +81,7 @@ Requires Xcode command-line tools on macOS:
 Keep the existing signing private key backed up outside the repository. Losing it prevents already-installed clients from trusting a replacement update channel automatically.
 
 ```sh
-python3 Tools/SetVersion.py 1.5.3 21  # example: next version and monotonically increasing build
+python3 Tools/SetVersion.py 1.5.4 22  # example: next version and monotonically increasing build
 # Edit the source, then commit the version/source changes.
 ./Tools/Publish.sh /absolute/path/to/update-private.key
 ```

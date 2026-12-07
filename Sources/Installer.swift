@@ -231,8 +231,8 @@ enum Compatibility {
         var digest = SHA256()
         while let data = try handle.read(upToCount: 1024*1024), !data.isEmpty { digest.update(data: data) }
         let hash = digest.finalize().map { String(format: "%02x", $0) }.joined()
-        guard hash == "51e4755b12a1eb06a0fc298f95ebbb8a9d74e1aa88162540066f1ed3e26fc8a9" else {
-            throw fail("Unsupported executable SHA-256: " + hash + "\nUse the original tested Fortnite 44.00 KBM IPA, not an already patched app.")
+        guard SupportedBuilds.accepts(hash) else {
+            throw fail("Unsupported executable SHA-256: " + hash + "\nUse a tested Fortnite 44.00 KBM IPA (original or corrected), not an already prepared app.")
         }
         let old = "RequiredEntitlements".data(using: .utf16LittleEndian)! + Data([0,0])
         let new = "OptionalEntitlements".data(using: .utf16LittleEndian)! + Data([0,0])
@@ -364,7 +364,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 1.5.2 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 1.5.3 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -374,7 +374,7 @@ enum Compatibility {
             if headerIsMachO(head) { binaries.append(item) }
         }
         guard !binaries.isEmpty else { throw fail("The IPA contains no recognized binaries.") }
-        report.append("Verified 44.00 executable SHA-256. UTF-16 RequiredEntitlements → OptionalEntitlements at 0x0d0b1f26.")
+        report.append("Verified known 44.00 KBM executable SHA-256 (original or corrected IPA). UTF-16 RequiredEntitlements → OptionalEntitlements at 0x0d0b1f26.")
         for binary in binaries {
             report.append(binary.path.replacingOccurrences(of: app.path+"/", with: "") + ": " + (try retarget(binary)))
         }

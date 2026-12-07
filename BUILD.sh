@@ -36,7 +36,7 @@ xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -
 for LIB in "$GAME/Contents/Resources/"*.dylib; do /usr/bin/codesign --force --sign - --timestamp=none "$LIB"; done
 /usr/bin/codesign --force --sign - --timestamp=none "$GAME"
 cp Sources/Installer.swift "$WORK/main.swift"
-xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift "$WORK/main.swift" -o "$APP/Contents/MacOS/FnMacInstaller"
+xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift Sources/SupportedBuilds.swift "$WORK/main.swift" -o "$APP/Contents/MacOS/FnMacInstaller"
 # Strip only Finder metadata/resource forks disallowed by codesign from this build copy.
 # Preserve quarantine and all original source files/attributes.
 /usr/bin/xattr -rd com.apple.FinderInfo "$APP" 2>/dev/null || true

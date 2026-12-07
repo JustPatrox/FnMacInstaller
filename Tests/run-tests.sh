@@ -6,6 +6,7 @@ trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 cp "$ROOT/Tests/UpdateTests.swift" "$WORK/main.swift"
 xcrun swiftc -O -sdk "$(xcrun --show-sdk-path)" -module-cache-path "$WORK/cache" "$ROOT/Sources/ReleaseUpdater.swift" "$WORK/main.swift" -o "$WORK/UpdateTests"
 "$WORK/UpdateTests" "$ROOT"
+"$ROOT/Tests/build-tests.sh"
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --default-destination
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --presentation-check
 "$ROOT/Tests/session-tests.sh"
