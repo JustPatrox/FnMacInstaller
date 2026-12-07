@@ -1,6 +1,6 @@
 <p align="center"><img src="Assets/fnmaclogo.png" width="120" alt="FnMacInstaller logo"></p>
 <h1 align="center">FnMacInstaller</h1>
-<p align="center">A drag-and-drop compatibility installer for Apple Silicon Macs.</p>
+<p align="center">Easy Fortnite Mac installer for FnMacAssistant without Apple ID or any other programs</p>
 
 ## Download
 
