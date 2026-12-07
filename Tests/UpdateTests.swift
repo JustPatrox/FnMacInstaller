@@ -29,6 +29,9 @@ let manifest=UpdateManifest(schema:1,repository:ReleaseUpdater.repository,versio
 let key=Curve25519.Signing.PrivateKey(),bytes=try JSONEncoder().encode(manifest),signature=try key.signature(for:bytes)
 let verified=try ReleaseUpdater.verifyManifest(bytes,signature:signature,key:key.publicKey.rawRepresentation)
 expect(verified.build==nextBuild,"SIGNED_MANIFEST")
+let route=try ReleaseUpdater.release(for:verified)
+expect(route.tag_name=="v"+verified.version && route.assets.allSatisfy({$0.browser_download_url.absoluteString.hasPrefix("https://github.com/JustPatrox/FnMacInstaller/releases/download/v"+verified.version+"/")}),"SIGNED_RELEASE_DOWNLOAD_ROUTING")
+expect(!ReleaseUpdater.validVersion("../latest") && !ReleaseUpdater.validVersion("1.5.1?x") && ReleaseUpdater.validVersion("1.5.1"),"RELEASE_VERSION_PATH_VALIDATION")
 var corrupt=bytes;corrupt[0]^=1
 rejects("TAMPERED_MANIFEST"){_ = try ReleaseUpdater.verifyManifest(corrupt,signature:signature,key:key.publicKey.rawRepresentation)}
 rejects("WRONG_KEY"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:signature,key:Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)}

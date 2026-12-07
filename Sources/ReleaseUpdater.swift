@@ -58,7 +58,7 @@ enum ReleaseUpdater {
               publicKey.isValidSignature(signature, for:bytes) else { throw fail("The update manifest signature is invalid.") }
         let manifest = try JSONDecoder().decode(UpdateManifest.self, from:bytes)
         guard manifest.schema == 1, manifest.repository == repository,
-              manifest.build > 0, !manifest.version.isEmpty, manifest.version.count < 40 else { throw fail("Unsupported update manifest.") }
+              manifest.build > 0, validVersion(manifest.version) else { throw fail("Unsupported update manifest.") }
         for payload in [manifest.installer, manifest.compatibility] {
             guard payload.name.hasSuffix(".zip"), !payload.name.contains("/"), !payload.name.contains("\\"),
                   !payload.name.contains(".."), payload.size > 0, payload.size <= maximumPayload,
@@ -99,20 +99,32 @@ enum ReleaseUpdater {
               value.browser_download_url.absoluteString.lowercased().hasPrefix("https://github.com/"+repository.lowercased()+"/releases/download/") else { throw fail("The release is missing a valid update asset.") }
         return value
     }
+    static func validVersion(_ version: String) -> Bool {
+        version.count < 40 && version.range(of:"^[0-9]+\\.[0-9]+\\.[0-9]+$",options:.regularExpression) != nil
+    }
+    static func release(for manifest: UpdateManifest) throws -> GitHubRelease {
+        guard validVersion(manifest.version) else { throw fail("Invalid release version.") }
+        let tag = "v"+manifest.version
+        let prefix = "https://github.com/"+repository+"/releases/download/"+tag+"/"
+        return GitHubRelease(tag_name:tag,draft:false,prerelease:false,assets:[manifest.installer,manifest.compatibility].map {
+            ReleaseAsset(name:$0.name,size:$0.size,browser_download_url:URL(string:prefix+$0.name)!)
+        })
+    }
     static func latest(for app: URL, force: Bool = false, cache: UserDefaults = .standard) throws -> VerifiedUpdate? {
         let cacheKey = "GitHubUpdateLastCheck."+repository
         let last = cache.double(forKey:cacheKey)
         if !force && Date().timeIntervalSince1970-last < 6*3600 { return nil }
         cache.set(Date().timeIntervalSince1970, forKey:cacheKey)
-        let bytes = try download(URL(string:"https://api.github.com/repos/"+repository+"/releases/latest")!, limit:512*1024)
-        let release = try JSONDecoder().decode(GitHubRelease.self, from:bytes)
-        guard !release.draft && !release.prerelease else { return nil }
-        let manifestAsset = try asset(release,name:"update-manifest.json",limit:128*1024)
-        let signatureAsset = try asset(release,name:"update-manifest.sig",limit:128)
+        // Public release downloads do not consume the anonymous REST API quota.
+        let base = "https://github.com/"+repository+"/releases/"
+        let bytes = try download(URL(string:base+"latest/download/update-manifest.json")!,limit:128*1024)
+        let unsigned = try JSONDecoder().decode(UpdateManifest.self,from:bytes)
+        guard validVersion(unsigned.version) else { throw fail("Invalid release version.") }
+        // Pin the signature to the manifest's tag, so publishing another latest release mid-check cannot mix versions.
+        let signature = try download(URL(string:base+"download/v"+unsigned.version+"/update-manifest.sig")!,limit:128)
         let publicKey = try key(app)
-        let manifest = try verifyManifest(download(manifestAsset.browser_download_url,limit:128*1024),
-                                          signature:download(signatureAsset.browser_download_url,limit:128),key:publicKey)
-        guard release.tag_name == "v"+manifest.version else { throw fail("Release version and signed manifest disagree.") }
+        let manifest = try verifyManifest(bytes,signature:signature,key:publicKey)
+        let release = try release(for:manifest)
         guard manifest.build > build(app) else { return nil }
         return VerifiedUpdate(manifest:manifest,release:release,publicKey:publicKey)
     }

@@ -24,7 +24,7 @@ The installer checks the latest stable GitHub release in the background. **Check
 
 Fortnite's startup component checks for compatibility fixes at most once every six hours, before starting the game. Valid fixes update only the native startup component, three adapters and their verification key. The original embedded game is preserved. Updates use APFS cloning and an atomic bundle swap with rollback on failure. A failed/offline check does not stop game startup. Close other copies of Fortnite before opening this installation.
 
-The update channel uses an embedded **Ed25519 public key**, a signed manifest, and SHA-256 payload hashes. HTTPS hosts, package identity/build, archive entries and code signatures are checked; older builds are not installed. No GitHub login is required by the app. Signing private keys are **not** in this repository or the release assets.
+The update channel uses an embedded **Ed25519 public key**, a signed manifest, and SHA-256 payload hashes. HTTPS hosts, package identity/build, archive entries and code signatures are checked; older builds are not installed. Checks use public signed Release assets, not the rate-limited REST API. No GitHub login is required by the app. Signing private keys are **not** in this repository or the release assets.
 
 Updates to the actual game version or changes requiring a new game executable still require a suitable IPA and a new installation. Runtime compatibility fixes do not download the multi-GB game again.
 
@@ -64,6 +64,6 @@ The publisher builds/tests the app, creates the installer ZIP and compatibility 
 
 ## References and assets
 
-Update verification uses [Apple CryptoKit](https://developer.apple.com/documentation/cryptokit/curve25519/signing/publickey/isvalidsignature(_:for:)) and the [GitHub Releases API](https://docs.github.com/en/rest/releases/assets). Window sizing follows [AppKit's resize-increment/aspect-ratio behavior](https://developer.apple.com/documentation/appkit/nswindow/aspectratio).
+Update verification uses [Apple CryptoKit](https://developer.apple.com/documentation/cryptokit/curve25519/signing/publickey/isvalidsignature(_:for:)) and the [GitHub release downloads](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). Window sizing follows [AppKit's resize-increment/aspect-ratio behavior](https://developer.apple.com/documentation/appkit/nswindow/aspectratio).
 
 Fortnite/Epic names and the game icon belong to their respective owners. The FnMac logo was supplied for this project. This project is not affiliated with Epic Games or Apple. No license to third-party game code/assets is granted here.
