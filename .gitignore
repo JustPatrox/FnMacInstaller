@@ -1,0 +1,11 @@
+.DS_Store
+FnMacInstaller.app/
+.build/
+dist/
+*.dmg
+*.zip
+*.key
+*.pem
+.secrets/
+private/
+*.log

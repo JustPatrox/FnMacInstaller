@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/FnMacTests.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+cp "$ROOT/Tests/UpdateTests.swift" "$WORK/main.swift"
+xcrun swiftc -O -sdk "$(xcrun --show-sdk-path)" -module-cache-path "$WORK/cache" "$ROOT/Sources/ReleaseUpdater.swift" "$WORK/main.swift" -o "$WORK/UpdateTests"
+"$WORK/UpdateTests" "$ROOT"
+"$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --default-destination
+"$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --presentation-check
+xcrun clang -arch arm64 -O2 -fobjc-arc -framework Foundation -framework AppKit "$ROOT/Sources/FreeResizeProbe.m" -o "$WORK/FreeResizeProbe"
+codesign --force --sign - "$WORK/FreeResizeProbe"
+DYLD_INSERT_LIBRARIES="$ROOT/FnMacInstaller.app/Contents/Resources/Fortnite.app/Contents/Resources/FnMacFrameCompat.dylib" "$WORK/FreeResizeProbe"

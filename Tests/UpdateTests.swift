@@ -1,0 +1,63 @@
+import Foundation
+import CryptoKit
+import Darwin
+struct InjectedFailure: Error {}
+let fm=FileManager.default
+let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+let source=root.appendingPathComponent("FnMacInstaller.app")
+let baseBuild=ReleaseUpdater.build(source),nextBuild=baseBuild+1
+let temp=fm.temporaryDirectory.appendingPathComponent("FnMacUpdateTests-"+UUID().uuidString,isDirectory:true)
+try fm.createDirectory(at:temp,withIntermediateDirectories:false)
+defer {try? fm.removeItem(at:temp)}
+func expect(_ condition:Bool,_ name:String){if !condition{FileHandle.standardError.write(Data(("FAIL: "+name+"\n").utf8));exit(1)};print(name+"=PASS")}
+func rejects(_ name:String,_ body:()throws->Void){do{try body();expect(false,name)}catch{print(name+"=PASS")}}
+func copy(_ src:URL,_ dst:URL)throws{try fm.createDirectory(at:dst.deletingLastPathComponent(),withIntermediateDirectories:true);try fm.copyItem(at:src,to:dst)}
+func sign(_ app:URL)throws{try ReleaseUpdater.command("/usr/bin/codesign",["--force","--sign","-","--timestamp=none",app.path])}
+func setBuild(_ app:URL,_ value:Int)throws{let p=app.appendingPathComponent("Contents/Info.plist");var d=try ReleaseUpdater.plist(p);d["CFBundleVersion"]=String(value);d["CFBundleShortVersionString"]="1.5.1";try PropertyListSerialization.data(fromPropertyList:d,format:.xml,options:0).write(to:p);try sign(app)}
+func zip(_ directory:URL,_ name:String)throws->Data{let out=temp.appendingPathComponent(name);try ReleaseUpdater.command("/usr/bin/ditto",["-c","-k","--keepParent",directory.path,out.path]);return try Data(contentsOf:out)}
+func payload(_ data:Data,_ name:String)->UpdatePayload{UpdatePayload(name:name,size:data.count,sha256:ReleaseUpdater.hash(data))}
+let candidate=temp.appendingPathComponent("Candidate/FnMacInstaller.app");try copy(source,candidate);try setBuild(candidate,nextBuild)
+let installerBytes=try zip(candidate,"Installer.zip"),installerPayload=payload(installerBytes,"FnMacInstaller-1.5.1.zip")
+let compatibility=temp.appendingPathComponent("FnMacCompatibility");try fm.createDirectory(at:compatibility,withIntermediateDirectories:true)
+let template=source.appendingPathComponent("Contents/Resources/Fortnite.app")
+for name in ["FnMacMemoryCompat.dylib","FnMacFrameCompat.dylib","FnMacAudioCompat.dylib","UpdatePublicKey.bin"]{try copy(template.appendingPathComponent("Contents/Resources/"+name),compatibility.appendingPathComponent(name))}
+try copy(template.appendingPathComponent("Contents/MacOS/Fortnite"),compatibility.appendingPathComponent("Fortnite"))
+try sign(compatibility.appendingPathComponent("Fortnite"))
+try PropertyListSerialization.data(fromPropertyList:["Build":nextBuild,"GameVersion":"44.00"],format:.xml,options:0).write(to:compatibility.appendingPathComponent("Metadata.plist"))
+let compatibilityBytes=try zip(compatibility,"Compatibility.zip"),compatibilityPayload=payload(compatibilityBytes,"FnMacCompatibility-1.5.1.zip")
+let manifest=UpdateManifest(schema:1,repository:ReleaseUpdater.repository,version:"1.5.1",build:nextBuild,installer:installerPayload,compatibility:compatibilityPayload)
+let key=Curve25519.Signing.PrivateKey(),bytes=try JSONEncoder().encode(manifest),signature=try key.signature(for:bytes)
+let verified=try ReleaseUpdater.verifyManifest(bytes,signature:signature,key:key.publicKey.rawRepresentation)
+expect(verified.build==nextBuild,"SIGNED_MANIFEST")
+var corrupt=bytes;corrupt[0]^=1
+rejects("TAMPERED_MANIFEST"){_ = try ReleaseUpdater.verifyManifest(corrupt,signature:signature,key:key.publicKey.rawRepresentation)}
+rejects("WRONG_KEY"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:signature,key:Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)}
+rejects("CORRUPT_PAYLOAD"){try ReleaseUpdater.verifyPayload(Data("corrupt".utf8),expected:installerPayload)}
+expect(!ReleaseUpdater.allowed(URL(string:"http://github.com/a")!) && !ReleaseUpdater.allowed(URL(string:"https://example.com/")!),"HTTPS_HOST_PINNING")
+let installer=temp.appendingPathComponent("Success/FnMacInstaller.app");try copy(source,installer)
+try ReleaseUpdater.applyInstaller(installerBytes,expected:installerPayload,manifest:verified,to:installer)
+expect(ReleaseUpdater.build(installer)==nextBuild,"INSTALLER_UPDATE")
+rejects("INSTALLER_DOWNGRADE"){try ReleaseUpdater.applyInstaller(installerBytes,expected:installerPayload,manifest:verified,to:installer)}
+let rollback=temp.appendingPathComponent("Rollback/FnMacInstaller.app");try copy(source,rollback)
+let oldBinary=try Data(contentsOf:rollback.appendingPathComponent("Contents/MacOS/FnMacInstaller"))
+rejects("INSTALLER_INJECTED_FAILURE"){try ReleaseUpdater.applyInstaller(installerBytes,expected:installerPayload,manifest:verified,to:rollback,fault:{throw InjectedFailure()})}
+let restoredBinary=try Data(contentsOf:rollback.appendingPathComponent("Contents/MacOS/FnMacInstaller"))
+expect(ReleaseUpdater.build(rollback)==baseBuild && restoredBinary==oldBinary,"INSTALLER_ROLLBACK")
+try ReleaseUpdater.command("/usr/bin/codesign",["--verify","--deep","--strict",rollback.path])
+let game=temp.appendingPathComponent("Game/Fortnite.app");try copy(template,game)
+let inner=game.appendingPathComponent("Contents/Resources/Fortnite.app");try fm.createDirectory(at:inner,withIntermediateDirectories:true)
+try copy(template.appendingPathComponent("Contents/MacOS/Fortnite"),inner.appendingPathComponent("Probe"))
+try PropertyListSerialization.data(fromPropertyList:["CFBundleIdentifier":"com.epicgames.FortniteGame","CFBundleName":"Fortnite","CFBundleExecutable":"Probe","CFBundlePackageType":"APPL","CFBundleShortVersionString":"44.00"],format:.xml,options:0).write(to:inner.appendingPathComponent("Info.plist"))
+try sign(inner);try sign(game)
+let originalGame=try Data(contentsOf:inner.appendingPathComponent("Probe"))
+let gameRollback=temp.appendingPathComponent("GameRollback/Fortnite.app");try copy(game,gameRollback)
+try ReleaseUpdater.applyCompatibility(compatibilityBytes,expected:compatibilityPayload,manifest:verified,to:game)
+let preservedGame=try Data(contentsOf:game.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))
+expect(ReleaseUpdater.build(game)==nextBuild && preservedGame==originalGame,"COMPATIBILITY_UPDATE_PRESERVES_GAME")
+rejects("COMPATIBILITY_INJECTED_FAILURE"){try ReleaseUpdater.applyCompatibility(compatibilityBytes,expected:compatibilityPayload,manifest:verified,to:gameRollback,fault:{throw InjectedFailure()})}
+expect(ReleaseUpdater.build(gameRollback)==baseBuild,"COMPATIBILITY_ROLLBACK")
+try ReleaseUpdater.command("/usr/bin/codesign",["--verify","--deep","--strict",gameRollback.path])
+let descriptor=try ReleaseUpdater.acquireLock(gameRollback)
+rejects("CONCURRENT_UPDATE_LOCK"){let second=try ReleaseUpdater.acquireLock(gameRollback);Darwin.close(second)}
+flock(descriptor,LOCK_UN);Darwin.close(descriptor)
+print("ALL_UPDATE_TESTS_PASSED")

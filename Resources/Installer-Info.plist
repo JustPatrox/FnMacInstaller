@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>FnMacInstaller</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>ipa</string>
+			</array>
+			<key>CFBundleTypeIconFile</key>
+			<string>IPAArchive</string>
+			<key>CFBundleTypeName</key>
+			<string>iOS IPA archive</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key>
+	<string>FnMacInstaller</string>
+	<key>CFBundleIconFile</key>
+	<string>FnMacInstaller</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.fnmacinstaller.english</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>FnMacInstaller</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.5.0</string>
+	<key>CFBundleVersion</key>
+	<string>15</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.1</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Read the IPA you select. The default output is /Applications.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>

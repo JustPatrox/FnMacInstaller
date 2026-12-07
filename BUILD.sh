@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+cd -- "$(dirname -- "$0")"
+APP="$PWD/FnMacInstaller.app"
+WORK="${TMPDIR:-/tmp}/FnMacInstallerBuild-$$"
+trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+mkdir -p "$WORK/module-cache" "$APP/Contents/MacOS" "$APP/Contents/Resources"
+SDK="$(xcrun --show-sdk-path)"
+GAME="$APP/Contents/Resources/Fortnite.app"
+mkdir -p "$GAME/Contents/MacOS" "$GAME/Contents/Resources"
+# Remove only the generated, obsolete v1.1 template, not an installed game.
+if [ -d "$APP/Contents/Resources/Play Fortnite.app" ]; then rm -rf "$APP/Contents/Resources/Play Fortnite.app"; fi
+cp Resources/Installer-Info.plist "$APP/Contents/Info.plist"
+cp /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericDocumentIcon.icns "$APP/Contents/Resources/IPAArchive.icns"
+cp Resources/Fortnite-Info.plist "$GAME/Contents/Info.plist"
+cp Assets/fnmaclogo.png "$APP/Contents/Resources/fnmaclogo.png"
+cp Assets/UpdatePublicKey.bin "$APP/Contents/Resources/UpdatePublicKey.bin"
+cp Assets/UpdatePublicKey.bin "$GAME/Contents/Resources/UpdatePublicKey.bin"
+make_icon() {
+ SOURCE="$1"; NAME="$2"; TARGET="$3"
+ SET="$WORK/$NAME.iconset"; mkdir -p "$SET"
+ for SIZE in 16 32 128 256 512; do
+   /usr/bin/sips -z "$SIZE" "$SIZE" "$SOURCE" --out "$SET/icon_${SIZE}x${SIZE}.png" >/dev/null
+   DOUBLE=$((SIZE * 2))
+   /usr/bin/sips -z "$DOUBLE" "$DOUBLE" "$SOURCE" --out "$SET/icon_${SIZE}x${SIZE}@2x.png" >/dev/null
+ done
+ /usr/bin/iconutil -c icns "$SET" -o "$TARGET"
+}
+make_icon Assets/fnmaclogo.png FnMacInstaller "$APP/Contents/Resources/FnMacInstaller.icns"
+make_icon Assets/Fortnite.png Fortnite "$GAME/Contents/Resources/Fortnite.icns"
+cp Sources/Fortnite.swift "$WORK/main.swift"
+xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift "$WORK/main.swift" -o "$GAME/Contents/MacOS/Fortnite"
+xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -install_name @rpath/FnMacMemoryCompat.dylib Sources/MemoryCompat.c -o "$GAME/Contents/Resources/FnMacMemoryCompat.dylib"
+xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -framework Foundation -framework AppKit -framework QuartzCore -install_name @rpath/FnMacFrameCompat.dylib Sources/FrameCompat.m -o "$GAME/Contents/Resources/FnMacFrameCompat.dylib"
+xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -framework Foundation -install_name @rpath/FnMacAudioCompat.dylib Sources/AudioCompat.m -o "$GAME/Contents/Resources/FnMacAudioCompat.dylib"
+for LIB in "$GAME/Contents/Resources/"*.dylib; do /usr/bin/codesign --force --sign - --timestamp=none "$LIB"; done
+/usr/bin/codesign --force --sign - --timestamp=none "$GAME"
+cp Sources/Installer.swift "$WORK/main.swift"
+xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift "$WORK/main.swift" -o "$APP/Contents/MacOS/FnMacInstaller"
+# Strip only Finder metadata/resource forks disallowed by codesign from this build copy.
+# Preserve quarantine and all original source files/attributes.
+/usr/bin/xattr -rd com.apple.FinderInfo "$APP" 2>/dev/null || true
+/usr/bin/xattr -rd com.apple.ResourceFork "$APP" 2>/dev/null || true
+/usr/bin/codesign --force --sign - --timestamp=none "$APP"
+/usr/bin/codesign --verify --deep --strict "$APP"
+printf 'BUILD_OK: FnMacInstaller %s (self-contained app; signed update support)\n' "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
