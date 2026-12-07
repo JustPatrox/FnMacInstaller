@@ -4,7 +4,8 @@ FnMacInstaller
 2. Eject this disk image and open FnMacInstaller from Applications.
 3. Drop a tested Fortnite 44.00 KBM IPA (original or corrected) onto the window.
 4. The default output is /Applications/Fortnite.app. Choose Output… can change it.
-5. Choose Open, Open Folder or Done when installation finishes.
+5. If Fortnite.app already exists, quit it and choose Replace (or Cancel).
+6. Choose Open, Open Folder or Done when installation finishes.
 
 Open Fortnite.app normally to play; no separate PlayFn app is needed.
 The game and three compatibility adapters are contained inside that one application.
@@ -41,3 +42,8 @@ Version 1.5.3 accepts Fortnite-44.00_KBM_fixed.ipa by its exact executable hash.
 For game-side fixes included in that IPA, install it with the updated installer.
 The automatic compatibility update does not replace the embedded game executable
 or third-party libraries. Successful online matches are not verified by our tests.
+
+New installations link compatibility adapters into the executable header instead
+of inserting them through the launch environment. Older corrected-IPA installations
+need one reinstall with 1.5.4 to receive this loading fix. Replacement restores the
+previous app on failure and does not delete download folders or account stores.

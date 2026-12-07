@@ -62,7 +62,25 @@ let config = NSWorkspace.OpenConfiguration()
 config.activates = true
 config.createsNewApplicationInstance = false
 config.addsToRecentItems = false
-config.environment = ["DYLD_INSERT_LIBRARIES": adapters.map(\.path).joined(separator: ":")]
+let info = (try? Data(contentsOf:game.appendingPathComponent("Info.plist")))
+    .flatMap { try? PropertyListSerialization.propertyList(from:$0,format:nil) as? [String:Any] }
+guard let executableName = info?["CFBundleExecutable"] as? String,
+      !executableName.contains("/"), executableName != ".", executableName != ".." else {
+    stop("The embedded application has an invalid executable.",status:66)
+}
+let linked = AdapterLoader.isLinked(game.appendingPathComponent(executableName))
+if linked {
+    config.environment = [:]
+    print("ADAPTER_LOADING=EXECUTABLE_DEPENDENCIES")
+} else {
+    let frameworks = game.appendingPathComponent("Frameworks")
+    let names = (try? FileManager.default.contentsOfDirectory(atPath:frameworks.path)) ?? []
+    if names.contains(where:{$0.hasPrefix("FnMacBypass") && $0.hasSuffix(".dylib")}) {
+        stop("This corrected IPA needs a one-time reinstall with FnMacInstaller 1.5.4 or newer to repair adapter loading. Your game downloads are not removed.",status:65)
+    }
+    config.environment = ["DYLD_INSERT_LIBRARIES": adapters.map(\.path).joined(separator: ":")]
+    print("ADAPTER_LOADING=LEGACY_ENVIRONMENT")
+}
 if CommandLine.arguments.contains("--session-diagnostics") {
     config.environment["FNMAC_SESSION_DIAGNOSTICS"] = "1"
 }

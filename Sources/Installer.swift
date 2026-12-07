@@ -59,7 +59,7 @@ enum Installer {
         }
     }
 
-    static func extract(_ input: URL, to out: URL, patch: Bool = false, progress: (String) -> Void) throws -> Installation {
+    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, progress: (String) -> Void) throws -> Installation {
         guard input.isFileURL, input.pathExtension.lowercased() == "ipa",
               try input.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw InstallError(message: "Choose a local .ipa file.")
@@ -168,18 +168,26 @@ enum Installer {
             stagedApp = prepared.appendingPathComponent(bundle.lastPathComponent, isDirectory: true)
             try fm.moveItem(at: bundle, to: stagedApp)
         }
-        var suffix = 1
         var finalApp: URL
-        let stem = stagedApp.deletingPathExtension().lastPathComponent
-        while true {
-            let name = suffix == 1 ? stagedApp.lastPathComponent : "\(stem) (\(suffix)).app"
-            finalApp = out.appendingPathComponent(name, isDirectory: true)
-            if !fm.fileExists(atPath: finalApp.path) && (try? fm.destinationOfSymbolicLink(atPath: finalApp.path)) == nil {
-                do { try fm.moveItem(at: stagedApp, to: finalApp); break }
-                catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFileWriteFileExistsError {}
+        if patch {
+            finalApp = out.appendingPathComponent("Fortnite.app", isDirectory:true)
+            try InstallTransaction.commit(stagedApp,to:finalApp,approved:replacement) { target in
+                let check = try command("/usr/bin/codesign",["--verify","--deep","--strict",target.path],log:scratch.appendingPathComponent("installed-signature.log"))
+                guard check.status == 0 else { throw InstallError(message:"The installed copy failed verification. " + check.log) }
             }
-            suffix += 1
-            if suffix > 999 { throw InstallError(message: "Too many applications with the same name in the selected output folder.") }
+        } else {
+            var suffix = 1
+            let stem = stagedApp.deletingPathExtension().lastPathComponent
+            while true {
+                let name = suffix == 1 ? stagedApp.lastPathComponent : "\(stem) (\(suffix)).app"
+                finalApp = out.appendingPathComponent(name,isDirectory:true)
+                if !fm.fileExists(atPath:finalApp.path) && (try? fm.destinationOfSymbolicLink(atPath:finalApp.path)) == nil {
+                    do { try fm.moveItem(at:stagedApp,to:finalApp);break }
+                    catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFileWriteFileExistsError {}
+                }
+                suffix += 1
+                if suffix > 999 { throw InstallError(message:"Too many applications with the same name in the selected output folder.") }
+            }
         }
         if patch { LSRegisterURL(finalApp as CFURL, true) }
         return Installation(app: finalApp, launcher: nil, folder: out, signature: signature,
@@ -364,7 +372,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 1.5.3 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 1.5.4 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -378,6 +386,10 @@ enum Compatibility {
         for binary in binaries {
             report.append(binary.path.replacingOccurrences(of: app.path+"/", with: "") + ": " + (try retarget(binary)))
         }
+        let mainInfo = try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Info.plist")), format: nil) as? [String:Any]
+        guard let mainName = mainInfo?["CFBundleExecutable"] as? String else { throw fail("Missing main executable.") }
+        try AdapterLoader.link(app.appendingPathComponent(mainName))
+        report.append("Compatibility adapters linked as ordinary executable dependencies; DYLD_INSERT_LIBRARIES is not required.")
         for bundle in bundles + [app] {
             let plist = bundle.appendingPathComponent("Info.plist")
             if fm.fileExists(atPath: plist.path) {
@@ -758,6 +770,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func start(_ file: URL) -> Bool {
         guard !busy else { return false }
+        let replacement: InstallIdentity?
+        do {
+            let target = outputURL.appendingPathComponent("Fortnite.app",isDirectory:true)
+            replacement = try InstallTransaction.existing(at:target)
+            if replacement != nil {
+                try InstallTransaction.ensureClosed(target)
+                let prompt = NSAlert()
+                prompt.messageText = "Replace Fortnite?"
+                prompt.informativeText = "An installation already exists at \(target.path). Replace it with the prepared IPA? The existing app is restored if installation fails. Game download folders, preferences and keychain items are not deleted. A changed game signature may require signing in again."
+                prompt.addButton(withTitle:"Replace")
+                prompt.addButton(withTitle:"Cancel")
+                prompt.buttons[0].keyEquivalent = ""
+                prompt.buttons[1].keyEquivalent = "\u{1b}"
+                guard prompt.runModal() == .alertFirstButtonReturn else { return false }
+            }
+        } catch { alert("Installation not started",error.localizedDescription);return false }
         busy = true
         choose.isEnabled = false
         outputButton.isEnabled = false
@@ -767,7 +795,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.stringValue = "Preparing \(file.lastPathComponent)…"
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                try Installer.extract(file, to: selectedOutput, patch: true) { message in
+                try Installer.extract(file, to: selectedOutput, patch: true, replacement:replacement) { message in
                     DispatchQueue.main.async { self.status.stringValue = message }
                 }
             }
@@ -841,11 +869,18 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--validate-b
     catch { FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8)); exit(1) }
 }
 
-if CommandLine.arguments.count == 4 && ["--extract", "--patch"].contains(CommandLine.arguments[1]) {
+if [4,5].contains(CommandLine.arguments.count) && ["--extract", "--patch"].contains(CommandLine.arguments[1]) {
     do {
+        let patch = CommandLine.arguments[1] == "--patch"
+        let replace = CommandLine.arguments.count == 5 && CommandLine.arguments[4] == "--replace"
+        guard CommandLine.arguments.count == 4 || (patch && replace) else { throw InstallError(message:"Usage: --patch IPA OUTPUT [--replace]") }
+        let out = URL(fileURLWithPath:CommandLine.arguments[3],isDirectory:true)
+        let target = out.appendingPathComponent("Fortnite.app",isDirectory:true)
+        let approval = patch ? try InstallTransaction.existing(at:target) : nil
+        guard approval == nil || replace else { throw InstallError(message:"Fortnite.app already exists. Use --replace to confirm replacement.") }
+        if approval != nil { try InstallTransaction.ensureClosed(target) }
         let result = try Installer.extract(URL(fileURLWithPath: CommandLine.arguments[2]),
-                                           to: URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true),
-                                           patch: CommandLine.arguments[1] == "--patch",
+                                           to:out, patch:patch,replacement:replace ? approval : nil,
                                            progress: { print($0) })
         print("Saved: \(result.app.path)")
         print("Platforms: \(result.platforms.joined(separator: ", "))")

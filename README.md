@@ -6,7 +6,7 @@
 
 Get the **DMG** from [Releases](https://github.com/JustPatrox/FnMacInstaller/releases/latest). Drag **FnMacInstaller.app → Applications**, then open it.
 
-Supply a tested **Fortnite 44.00 KBM IPA**, either the original or **Fortnite-44.00_KBM_fixed.ipa**. Both executable identities are checked by exact SHA-256; unknown/reprepared builds are rejected rather than patched at guessed offsets. Default destination: **`/Applications/Fortnite.app`**. Existing applications are never overwritten; collisions get a numbered name.
+Supply a tested **Fortnite 44.00 KBM IPA**, either the original or **Fortnite-44.00_KBM_fixed.ipa**. Both executable identities are checked by exact SHA-256; unknown/reprepared builds are rejected rather than patched at guessed offsets. Default destination: **`/Applications/Fortnite.app`**. If a FnMacInstaller installation already exists there, the installer asks **Replace / Cancel** instead of making a numbered copy. Quit that installation first. Changed destinations and unrelated applications are rejected.
 
 ### Corrected 44.00 IPA
 
@@ -81,7 +81,7 @@ Requires Xcode command-line tools on macOS:
 Keep the existing signing private key backed up outside the repository. Losing it prevents already-installed clients from trusting a replacement update channel automatically.
 
 ```sh
-python3 Tools/SetVersion.py 1.5.4 22  # example: next version and monotonically increasing build
+python3 Tools/SetVersion.py 1.5.5 23  # example: next version and monotonically increasing build
 # Edit the source, then commit the version/source changes.
 ./Tools/Publish.sh /absolute/path/to/update-private.key
 ```
@@ -96,3 +96,11 @@ Session storage follows [Apple's Mac keychain implementation notes](https://deve
 Update verification uses [Apple CryptoKit](https://developer.apple.com/documentation/cryptokit/curve25519/signing/publickey/isvalidsignature(_:for:)) and the [GitHub release downloads](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). Window sizing follows [AppKit's resize-increment/aspect-ratio behavior](https://developer.apple.com/documentation/appkit/nswindow/aspectratio).
 
 Fortnite/Epic names and the game icon belong to their respective owners. The FnMac logo was supplied for this project. This project is not affiliated with Epic Games or Apple. No license to third-party game code/assets is granted here.
+
+## Startup loading and replacement (1.5.4)
+
+New installations load the three local compatibility adapters through ordinary executable dependencies rather than `DYLD_INSERT_LIBRARIES`. This preserves the executable at dyld image index zero, avoiding the corrected IPA's observed initialization crash when its library reads executable-relative data from image zero. Only validated zero-filled Mach-O header padding is used; executable section bytes and third-party library implementations are not changed by the linkage step. Relative paths keep the application relocatable.
+
+Legacy installations without the affected library retain environment-based adapter loading. An older corrected-IPA installation requires one reinstall with 1.5.4: compatibility updates deliberately do not rewrite the embedded executable. Opening the embedded application directly also loads the linked adapters in new installations.
+
+Replacement prepares and signs the complete new app before touching the existing one. The previous app is moved to a private, hidden `.noindex` transaction backup and restored if installation or verification fails. After success, that temporary previous app is removed. Download containers, preferences and keychain items are not deleted; a changed game signature or expired credentials can still require sign-in. Other copies such as `Fortnite (2).app` are not automatically deleted. CLI confirmation is `--patch IPA OUTPUT --replace`.
