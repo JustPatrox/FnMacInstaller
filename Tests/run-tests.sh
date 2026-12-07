@@ -8,6 +8,8 @@ xcrun swiftc -O -sdk "$(xcrun --show-sdk-path)" -module-cache-path "$WORK/cache"
 "$WORK/UpdateTests" "$ROOT"
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --default-destination
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --presentation-check
+"$ROOT/Tests/session-tests.sh"
+"$ROOT/Tests/store-tests.sh"
 xcrun clang -arch arm64 -O2 -fobjc-arc -framework Foundation -framework AppKit "$ROOT/Sources/FreeResizeProbe.m" -o "$WORK/FreeResizeProbe"
 codesign --force --sign - "$WORK/FreeResizeProbe"
 DYLD_INSERT_LIBRARIES="$ROOT/FnMacInstaller.app/Contents/Resources/Fortnite.app/Contents/Resources/FnMacFrameCompat.dylib" "$WORK/FreeResizeProbe"

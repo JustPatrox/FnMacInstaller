@@ -63,6 +63,9 @@ config.activates = true
 config.createsNewApplicationInstance = false
 config.addsToRecentItems = false
 config.environment = ["DYLD_INSERT_LIBRARIES": adapters.map(\.path).joined(separator: ":")]
+if CommandLine.arguments.contains("--session-diagnostics") {
+    config.environment["FNMAC_SESSION_DIAGNOSTICS"] = "1"
+}
 NSWorkspace.shared.openApplication(at: game, configuration: config) { app, error in
     if let error { stop("Could not open Fortnite: " + error.localizedDescription, status: 1) }
     guard let app else { stop("macOS did not return a running application.", status: 2) }

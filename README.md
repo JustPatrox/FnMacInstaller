@@ -15,6 +15,8 @@ Supply your original **Fortnite 44.00 KBM IPA**. The tested executable is checke
 - **Fortnite** name in the Dock and application menu.
 - Unlocked window proportions, including square and tall windows; renderer refresh after resizing. Minimum content size: 480×320.
 - Memory-query compatibility, playback audio, and sandbox UDP-binding permission.
+- Declines automatic Apple App Store receipt refresh with a normal StoreKit error; no fabricated receipt or purchase. Apple IAP is unavailable in the local build.
+- Local session-storage compatibility for ad-hoc Catalyst: failed generic-password writes use the encrypted macOS keychain, so successful sign-in can be remembered across launches.
 - Installer logo in Finder, its live Dock tile, and beside the window title—not on the IPA document.
 - **Signed GitHub updates** for the installer and compatibility components.
 
@@ -26,7 +28,25 @@ Fortnite's startup component checks for compatibility fixes at most once every s
 
 The update channel uses an embedded **Ed25519 public key**, a signed manifest, and SHA-256 payload hashes. HTTPS hosts, package identity/build, archive entries and code signatures are checked; older builds are not installed. Checks use public signed Release assets, not the rate-limited REST API. No GitHub login is required by the app. Signing private keys are **not** in this repository or the release assets.
 
+To receive a newly published compatibility fix immediately, quit Fortnite, then run:
+
+```sh
+open -n /Applications/Fortnite.app --args --check-updates
+```
+
+This uses the existing updater and downloads only the compatibility package, not the IPA or game assets. Ordinary background checks have a six-hour interval. Installations that predate the updater need the newer installer; an existing IPA can be reused.
+
 Updates to the actual game version or changes requiring a new game executable still require a suitable IPA and a new installation. Runtime compatibility fixes do not download the multi-GB game again.
+
+### Remembering Epic sign-in
+
+The ad-hoc Catalyst process can receive `errSecMissingEntitlement` (`-34018`) when saving credentials with the iOS-style keychain. The local-storage adapter, bundled inside `FnMacMemoryCompat.dylib` to keep existing update clients compatible, routes only failed, exact generic-password requests to the user's native encrypted macOS keychain. String and NSData account/service identifiers are normalized for matching, including explicit local-only flags; their contents are never logged. It does not export credentials, save plaintext token files, modify Epic's authentication flow or grant keychain access groups. Unsupported/protected/synchronizable requests remain with the original API.
+
+You may need to sign in once after installing this fix: a failed earlier write cannot be recovered. Explicit logout still deletes the locally stored entry. A locked/unavailable keychain or expired/revoked Epic session can still require sign-in. Compatibility updates keep the embedded game's existing signature and container unchanged; a complete reinstall or different IPA is not guaranteed to preserve keychain authorization. This is a macOS file-based keychain adapter, not an implementation of all iOS data-protection classes or iCloud Keychain.
+
+### Apple account prompt
+
+The original iOS code may start `SKReceiptRefreshRequest` automatically. That API requests App Store authentication. In this locally signed build the adapter returns `SKErrorPaymentNotAllowed` to the request delegate instead of starting the refresh, and reports Apple IAP as unavailable. It does not manufacture receipts, transactions or purchased access. Other product metadata requests are left unchanged. Epic sign-in and its server-side purchase entitlements are not replaced by this adapter.
 
 ## Requirements and status
 
@@ -48,14 +68,14 @@ Requires Xcode command-line tools on macOS:
 ./BUILD_DMG.sh "$PWD/FnMacInstaller-custom.dmg"
 ```
 
-`Tests/run-tests.sh` exercises signature/hash rejection, install/update transactions, injected rollback failures, preservation of the embedded game, concurrent-update locking, the Dock image and free-resize fixtures. Network requests are not needed by the unit tests.
+`Tests/run-tests.sh` exercises signature/hash rejection, install/update transactions, injected rollback failures, preservation of the embedded game, concurrent-update locking, the Dock image, free-resize fixtures and synthetic session storage across separate sandboxed Catalyst processes, plus mocked StoreKit receipt failure/cancellation and unaffected product requests. Session tests use only generated test values in the local macOS keychain and remove those test entries afterwards. No Epic account or network access is needed by the unit tests.
 
 ## Publish a fix
 
 Keep the existing signing private key backed up outside the repository. Losing it prevents already-installed clients from trusting a replacement update channel automatically.
 
 ```sh
-python3 Tools/SetVersion.py 1.5.1 16  # version and monotonically increasing build
+python3 Tools/SetVersion.py 1.5.3 21  # example: next version and monotonically increasing build
 # Edit the source, then commit the version/source changes.
 ./Tools/Publish.sh /absolute/path/to/update-private.key
 ```
@@ -63,6 +83,9 @@ python3 Tools/SetVersion.py 1.5.1 16  # version and monotonically increasing bui
 The publisher builds/tests the app, creates the installer ZIP and compatibility ZIP, signs `update-manifest.json`, verifies the signature against the embedded public key, creates a DMG, uploads a draft release and only then makes it the latest stable release. It never uploads the private key. Do not reuse a published version/tag; increment the build for each fix.
 
 ## References and assets
+
+Session storage follows [Apple's Mac keychain implementation notes](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains). [Receipt refresh can present App Store authentication](https://developer.apple.com/documentation/storekit/skreceiptrefreshrequest); the adapter reports a failure, not a successful or validated receipt.
+
 
 Update verification uses [Apple CryptoKit](https://developer.apple.com/documentation/cryptokit/curve25519/signing/publickey/isvalidsignature(_:for:)) and the [GitHub release downloads](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases). Window sizing follows [AppKit's resize-increment/aspect-ratio behavior](https://developer.apple.com/documentation/appkit/nswindow/aspectratio).
 

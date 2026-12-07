@@ -24,3 +24,15 @@ No Apple ID, Sideloadly or PlumeImpactor is required. Local ad-hoc signing is us
 this is still a sideloaded installation, not an unsigned application.
 No global macOS protections are disabled. Microphone / voice chat are not enabled
 by the playback-audio fix. You supply the game IPA; no game binary is included here.
+
+Session-storage compatibility uses the encrypted native macOS keychain when the
+ad-hoc Catalyst process cannot save a generic-password item with the iOS API.
+Sign in once after applying the fix; previously failed saves cannot be restored.
+Explicit logout, a locked keychain or a revoked/expired Epic session can still
+require sign-in. No plaintext credential cache is created.
+
+Automatic App Store receipt refresh is declined with a StoreKit error to avoid
+startup Apple ID prompts. Apple IAP is unavailable; no receipt or purchase is faked.
+To force an immediate compatibility check after closing Fortnite:
+open -n /Applications/Fortnite.app --args --check-updates
+Only patch components are downloaded, not the IPA or game assets.
