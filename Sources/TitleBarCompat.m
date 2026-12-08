@@ -1,24 +1,113 @@
 #import "TitleBarCompat.h"
+#import <objc/runtime.h>
 
-BOOL FnMacConfigureTitleBar(NSWindow *window, BOOL visible) {
-    if ([window isKindOfClass:NSPanel.class]) return NO;
-    // macOS owns fullscreen chrome/auto-hide; do not rewrite its window style.
-    if (window.styleMask & NSWindowStyleMaskFullScreen) {
-        for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)])
-            [window standardWindowButton:kind.unsignedIntegerValue].hidden = NO;
-        return NO;
+static char policyKey, observationContext;
+
+// Observe only windows enrolled by FrameCompat and their actual standard controls.
+// No global setter hooks, replacement delegates, private view classes or KBM symbols.
+@interface FnMacTitleBarPolicy : NSObject
+@property(nonatomic, weak) NSWindow *window;
+@property(nonatomic) BOOL visible, applying, transitioning;
+@property(nonatomic, strong) NSMutableArray<NSView *> *views;
+@property(nonatomic, strong) NSMutableArray *tokens;
+- (instancetype)initWithWindow:(NSWindow *)window;
+- (BOOL)apply;
+@end
+
+@implementation FnMacTitleBarPolicy
+- (instancetype)initWithWindow:(NSWindow *)window {
+    if (!(self = [super init])) return nil;
+    _window = window;
+    _views = NSMutableArray.new;
+    _tokens = NSMutableArray.new;
+    for (NSString *key in @[@"styleMask", @"titleVisibility", @"titlebarAppearsTransparent"])
+        [window addObserver:self forKeyPath:key options:0 context:&observationContext];
+    __weak FnMacTitleBarPolicy *weakSelf = self;
+    for (NSNotificationName name in @[NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification,
+            NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification]) {
+        id token = [NSNotificationCenter.defaultCenter addObserverForName:name object:window queue:NSOperationQueue.mainQueue
+            usingBlock:^(NSNotification *note) {
+                FnMacTitleBarPolicy *policy = weakSelf;
+                if (!policy) return;
+                policy.transitioning = [note.name isEqualToString:NSWindowWillEnterFullScreenNotification] ||
+                                       [note.name isEqualToString:NSWindowWillExitFullScreenNotification];
+                if (!policy.transitioning) [policy apply];
+            }];
+        [_tokens addObject:token];
     }
+    return self;
+}
+- (void)dealloc {
+    NSWindow *window = _window;
+    for (NSString *key in @[@"styleMask", @"titleVisibility", @"titlebarAppearsTransparent"])
+        [window removeObserver:self forKeyPath:key context:&observationContext];
+    for (NSView *view in _views) [view removeObserver:self forKeyPath:@"hidden" context:&observationContext];
+    for (id token in _tokens) [NSNotificationCenter.defaultCenter removeObserver:token];
+}
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != &observationContext) {
+        [super observeValueForKeyPath:key ofObject:object change:change context:context];
+        return;
+    }
+    if (self.applying || self.transitioning) return;
+    if (NSThread.isMainThread) [self apply];
+    else {
+        __weak FnMacTitleBarPolicy *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf apply]; });
+    }
+}
+- (BOOL)apply {
+    NSWindow *window = self.window;
+    // Leave native fullscreen/auto-hide and both transition animations to AppKit.
+    if (!window || self.applying || self.transitioning || (window.styleMask & NSWindowStyleMaskFullScreen)) return NO;
+    BOOL visible = self.visible;
     if (!visible && !(window.styleMask & NSWindowStyleMaskTitled)) return NO;
+    self.applying = YES;
     BOOL changed = NO;
+    @try {
     NSWindowStyleMask mask = visible ? (window.styleMask | NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable) & ~NSWindowStyleMaskFullSizeContentView
                                     : window.styleMask | NSWindowStyleMaskFullSizeContentView;
     if (window.styleMask != mask) { window.styleMask = mask; changed = YES; }
     NSWindowTitleVisibility visibility = visible ? NSWindowTitleVisible : NSWindowTitleHidden;
     if (window.titleVisibility != visibility) { window.titleVisibility = visibility; changed = YES; }
     if (window.titlebarAppearsTransparent != !visible) { window.titlebarAppearsTransparent = !visible; changed = YES; }
+    NSMutableArray<NSView *> *current = NSMutableArray.new;
     for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
         NSButton *button = [window standardWindowButton:kind.unsignedIntegerValue];
+        if (button) [current addObject:button];
         if (button && button.hidden != !visible) { button.hidden = !visible; changed = YES; }
     }
+    // KBM also hides this parent. Unhiding the child alone leaves it invisible.
+    // Never expose/hide a frame root containing game content or an unrelated view.
+    NSView *container = [window standardWindowButton:NSWindowCloseButton].superview;
+    BOOL chromeOnly = container && current.count == 3 && window.contentView &&
+        ![window.contentView isDescendantOf:container];
+    for (NSView *button in current) if (![button isDescendantOf:container]) chromeOnly = NO;
+    if (chromeOnly) {
+        [current addObject:container];
+        if (visible && container.hidden) { container.hidden = NO; changed = YES; }
+    }
+    // AppKit may replace its titlebar hierarchy after a style/fullscreen change.
+    for (NSView *old in self.views.copy) if (![current containsObject:old]) {
+        [old removeObserver:self forKeyPath:@"hidden" context:&observationContext];
+        [self.views removeObjectIdenticalTo:old];
+    }
+    for (NSView *view in current) if (![self.views containsObject:view]) {
+        [view addObserver:self forKeyPath:@"hidden" options:0 context:&observationContext];
+        [self.views addObject:view];
+    }
+    } @finally { self.applying = NO; }
     return changed;
+}
+@end
+
+BOOL FnMacConfigureTitleBar(NSWindow *window, BOOL visible) {
+    if (!NSThread.isMainThread || !window || [window isKindOfClass:NSPanel.class]) return NO;
+    FnMacTitleBarPolicy *policy = objc_getAssociatedObject(window, &policyKey);
+    if (!policy) {
+        policy = [[FnMacTitleBarPolicy alloc] initWithWindow:window];
+        objc_setAssociatedObject(window, &policyKey, policy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    policy.visible = visible;
+    return [policy apply];
 }

@@ -78,6 +78,8 @@ The original iOS code may start `SKReceiptRefreshRequest` automatically. That AP
 
 `Show macOS title bar and window buttons` is **off by default** for a clean Fortnite window. Enable it to show the native red/yellow/green controls and title bar. It controls only macOS window chrome, not Fortnite's Jugar/Season/Shop navigation. The choice is saved on this Mac and applies on the next game launch; no IPA reinstall is needed. The unsandboxed installer/launcher share a small preferences domain. The launcher passes the selected boolean explicitly and aligns the KBM IPA’s existing borderless setting through a volatile NSArgumentDomain override, before its window constructors run. Saved in-game borderless preferences are not overwritten. Fullscreen remains managed by macOS; resizing and scene delegates are preserved.
 
+The window adapter also restores the standard controls' shared container, which KBM can hide independently of the buttons. Per-window KVO keeps the chosen chrome policy consistent when later borderless writes arrive, rather than waiting for the one-second fallback timer. Only enrolled game windows and their standard chrome views are observed; panels, unrelated windows, game content, and native fullscreen transitions are left alone. Regression tests reproduce a hidden parent and 100 later hide/style writes, verify the off state, and verify suspension/restoration around fullscreen notifications.
+
 This release includes the verified receipt-refresh scope correction and native Discord Rich Presence described below. The unfinished mouse-lock experiment remains opt-in for development (`FNMAC_EXPERIMENTAL_POINTER_LOCK=1`) and is **not** enabled or advertised as fixed for public users.
 
 ## Discord Rich Presence

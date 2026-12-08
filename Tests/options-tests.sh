@@ -8,4 +8,6 @@ xcrun swiftc -O -sdk "$(xcrun --show-sdk-path)" -module-cache-path "$WORK/cache"
 "$WORK/OptionsTests"
 xcrun clang -arch arm64 -O2 -fobjc-arc -framework AppKit "$ROOT/Sources/TitleBarCompat.m" "$ROOT/Tests/TitleBarProbe.m" -o "$WORK/TitleBarProbe"
 "$WORK/TitleBarProbe"
+xcrun clang -arch arm64 -O2 -fobjc-arc -framework AppKit "$ROOT/Sources/TitleBarCompat.m" "$ROOT/Tests/TitleBarStabilityProbe.m" -o "$WORK/TitleBarStabilityProbe"
+"$WORK/TitleBarStabilityProbe"
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --ui-layout-check
