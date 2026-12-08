@@ -8,6 +8,13 @@ let suite="FnMacOptionsTests-"+UUID().uuidString
 let legacySuite="FnMacOptionsLegacyTests-"+UUID().uuidString
 let store=UserDefaults(suiteName:suite)!,legacy=UserDefaults(suiteName:legacySuite)!
 defer {store.removePersistentDomain(forName:suite);legacy.removePersistentDomain(forName:legacySuite)}
+var suiteCalls=0
+let ownStore=FnMacOptions.preferenceStore(named:"test.app",applicationID:"test.app",standard:store,makeSuite:{_ in suiteCalls+=1;return nil})
+check(ownStore === store && suiteCalls == 0,"OWN_APP_DOMAIN_USES_STANDARD_NOT_SUITE")
+let unavailable=FnMacOptions.preferenceStore(named:"missing.suite",applicationID:"test.app",standard:store,makeSuite:{_ in suiteCalls+=1;return nil})
+check(unavailable === store && suiteCalls == 1,"UNAVAILABLE_SUITE_NO_STARTUP_CRASH")
+let other=FnMacOptions.preferenceStore(named:"valid.suite",applicationID:"test.app",standard:store,makeSuite:{_ in legacy})
+check(other === legacy,"OTHER_APP_SHARED_SUITE_PRESERVED")
 let definition=FnMacOptions.definitions.first{$0.key == FnMacOptions.titleBarKey}!
 check(FnMacOptions.value(definition,in:store),"TITLEBAR_DEFAULT_ON")
 check(FnMacOptions.gameArguments(showTitleBar:true) == ["-fnmactweak.borderlessWindowEnabled","YES"],"TITLEBAR_ON_RENDERS_BEHIND_NATIVE_CONTROLS")
@@ -30,6 +37,37 @@ let _=NSApplication.shared
 let options=OptionsWindowController(store:store,legacyStore:legacy)
 check(options.window?.minSize.width == 460,"OPTIONS_RESIZABLE_FOR_FUTURE_SETTINGS")
 check(options.settingsStartAtTop,"OPTIONS_START_AT_TOP")
+// Check every visible settings leaf, not only the first section. A tall
+// viewport must add empty space below the form, never between its sections.
+func checkPackedSettings(_ controller:OptionsWindowController,_ name:String) {
+ let content=controller.window!.contentView!
+ content.layoutSubtreeIfNeeded()
+ let scroll=content.subviews.compactMap{$0 as? NSScrollView}.first!
+ let document=scroll.documentView!
+ let rows=document.subviews.first as! NSStackView
+ var leaves:[NSView]=[],expected:[CGFloat]=[]
+ for group in rows.views(in:.top) {
+  let children=(group as? NSStackView)?.arrangedSubviews ?? [group]
+  for (index,child) in children.enumerated() {
+   if !leaves.isEmpty {expected.append(index == 0 ? rows.spacing : (group as! NSStackView).spacing)}
+   leaves.append(child)
+  }
+ }
+ let frames=leaves.map{$0.convert($0.bounds,to:document)}
+ check(document.isFlipped && abs(frames[0].minY)<2,name+"_FIRST_AT_TOP")
+ let gaps=(1..<frames.count).map{frames[$0].minY-frames[$0-1].maxY}
+ check(zip(gaps,expected).allSatisfy{abs($0-$1)<2},name+"_ALL_ROWS_TOP_PACKED")
+ check(frames.allSatisfy{$0.height>0 && $0.minY>=0 && $0.maxY<=document.bounds.height+1},name+"_NO_CLIPPED_ROWS")
+ check(document.bounds.height+1>=scroll.contentView.bounds.height,name+"_DOCUMENT_FILLS_VIEWPORT")
+ // NSClipView controls document position; assert its solved content height
+ // rather than treating that externally managed position as an app constraint.
+ check(!rows.hasAmbiguousLayout,name+"_ROW_LAYOUT_UNAMBIGUOUS")
+ check(abs(document.bounds.height-max(scroll.contentView.bounds.height,frames.last!.maxY))<2,name+"_NATURAL_DOCUMENT_HEIGHT")
+}
+for (name,size) in [("COMPACT",NSSize(width:460,height:300)),("DEFAULT",NSSize(width:520,height:420)),("LARGE",NSSize(width:2560,height:900)),("NARROW_TALL",NSSize(width:460,height:1000)),("RESIZED_BACK",NSSize(width:520,height:420))] {
+ options.window!.setContentSize(size)
+ checkPackedSettings(options,name)
+}
 func control(_ view:NSView?,key:String)->NSButton? {
  guard let view else{return nil}
  if let b=view as? NSButton,(b.identifier?.rawValue == key || b.title == key){return b}
@@ -42,6 +80,8 @@ check(!FnMacOptions.discordRPCEnabled(arguments:[],in:store),"RPC_CHECKBOX_DISAB
 check(legacy.object(forKey:FnMacOptions.discordRPCKey) as? Bool == false,"RPC_DISABLE_MIRRORED_TO_EXISTING_CLIENT")
 let reopened=OptionsWindowController(store:store,legacyStore:legacy)
 check(control(reopened.window?.contentView,key:FnMacOptions.discordRPCKey)?.state == .off,"RPC_CHOICE_SURVIVES_OPTIONS_REOPEN")
+reopened.window!.setContentSize(NSSize(width:2560,height:900))
+checkPackedSettings(reopened,"REOPENED_LARGE")
 control(reopened.window?.contentView,key:"Reset to Defaults")!.performClick(nil)
 check(FnMacOptions.value(definition,in:store) && FnMacOptions.discordRPCEnabled(arguments:[],in:store),"RESET_RESTORES_BOTH_DEFAULTS_ON")
 check(control(reopened.window?.contentView,key:FnMacOptions.discordRPCKey)?.state == .on,"RESET_UPDATES_RPC_CHECKBOX")

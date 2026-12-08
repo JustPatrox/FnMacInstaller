@@ -4,9 +4,18 @@ enum FnMacOptions {
     static let domain = "local.fnmacinstaller.options"
     static let titleBarKey = "ShowFortniteTitleBar"
     static let discordRPCKey = "DiscordRichPresenceEnabled"
-    static var legacyDefaults: UserDefaults { UserDefaults(suiteName: "local.fnmacinstaller.fortnite")! }
+    // Foundation rejects opening the current app's own identifier as a suite.
+    // In the Fortnite launcher that identifier is also the legacy options domain.
+    static func preferenceStore(named name:String,
+                                applicationID:String? = Bundle.main.bundleIdentifier,
+                                standard:UserDefaults = .standard,
+                                makeSuite:(String)->UserDefaults? = {UserDefaults(suiteName:$0)}) -> UserDefaults {
+        if name == applicationID {return standard}
+        return makeSuite(name) ?? standard
+    }
+    static var legacyDefaults: UserDefaults { preferenceStore(named:"local.fnmacinstaller.fortnite") }
     static var defaults: UserDefaults {
-        let store=UserDefaults(suiteName: domain)!
+        let store=preferenceStore(named:domain)
         prepareDefaults(in:store,legacy:legacyDefaults)
         return store
     }
@@ -91,6 +100,9 @@ final class OptionsWindowController: NSWindowController {
         let rows = NSStackView()
         rows.orientation = .vertical; rows.alignment = .leading; rows.spacing = 12
         rows.distribution = .gravityAreas
+        // Keep every section at its natural height. Extra viewport space belongs
+        // below the settings, never between the sections or inside a row.
+        rows.setHuggingPriority(.required, for: .vertical)
         let document = OptionsDocumentView()
         document.addSubview(rows)
         scroll.documentView = document
@@ -109,6 +121,7 @@ final class OptionsWindowController: NSWindowController {
             let detail = NSTextField(wrappingLabelWithString: definition.detail)
             detail.font = .systemFont(ofSize: 12); detail.textColor = .secondaryLabelColor
             let row = NSStackView(views: [button, detail]); row.orientation = .vertical; row.alignment = .leading; row.spacing = 5
+            row.setHuggingPriority(.required, for: .vertical)
             rows.addView(row, in: .top)
             row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
             detail.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
@@ -121,14 +134,19 @@ final class OptionsWindowController: NSWindowController {
         for view in [heading, explanation, scroll, reset, done] { content.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
         rows.translatesAutoresizingMaskIntoConstraints = false
         document.translatesAutoresizingMaskIntoConstraints = false
+        // Prefer the viewport height; grow the document only when its rows
+        // need scrolling. Give its height a preferred, compact solution.
+        let viewportHeight = document.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor)
+        viewportHeight.priority = .defaultLow
         NSLayoutConstraint.activate([
+            viewportHeight,
             heading.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24), heading.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
             explanation.leadingAnchor.constraint(equalTo: heading.leadingAnchor), explanation.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 7), explanation.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             scroll.leadingAnchor.constraint(equalTo: heading.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: explanation.trailingAnchor), scroll.topAnchor.constraint(equalTo: explanation.bottomAnchor, constant: 25), scroll.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -22),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             document.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
             rows.leadingAnchor.constraint(equalTo: document.leadingAnchor), rows.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            rows.topAnchor.constraint(equalTo: document.topAnchor), rows.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            rows.topAnchor.constraint(equalTo: document.topAnchor), rows.bottomAnchor.constraint(lessThanOrEqualTo: document.bottomAnchor),
             reset.leadingAnchor.constraint(equalTo: heading.leadingAnchor), reset.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
             done.trailingAnchor.constraint(equalTo: explanation.trailingAnchor), done.bottomAnchor.constraint(equalTo: reset.bottomAnchor), done.widthAnchor.constraint(greaterThanOrEqualToConstant: 80)
         ])
