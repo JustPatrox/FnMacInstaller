@@ -87,14 +87,13 @@ func watchGame(_ app: NSRunningApplication, startSession: Bool = true) {
     lifetimeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
         if app.isTerminated { sessionBroker?.stop(); exit(0) }
     }
-    if !CommandLine.arguments.contains("--no-discord-rpc"),
-       UserDefaults.standard.object(forKey: "DiscordRichPresenceEnabled") as? Bool != false,
+    if FnMacOptions.discordRPCEnabled(arguments:CommandLine.arguments),
        let monitor = DiscordPresenceMonitor(app: app, lockDirectory: startupDirectory, logLocator: {
            // The same per-launch child announcement used by the session bridge.
            // Finder cannot read protected container metadata; do not scan it here.
            guard let home = FnMacSessionDiscoverHome(sessionChannel, app.processIdentifier) else { return nil }
            return home.appendingPathComponent("Documents/FortniteGame/Saved/Logs/FortniteGame.log")
-       }) {
+       }, diagnostics: StartupDiagnostics.record) {
         presenceMonitor = monitor
         monitor.start()
     }

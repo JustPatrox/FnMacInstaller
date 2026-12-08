@@ -45,14 +45,14 @@ Only patch components are downloaded, not the IPA or game assets.
 Version 1.5.3 accepts Fortnite-44.00_KBM_fixed.ipa by its exact executable hash.
 For game-side fixes included in that IPA, install it with the updated installer.
 The automatic compatibility update does not replace the embedded game executable
-or third-party libraries. Successful online matches are not verified by our tests.
+or third-party libraries. Unit tests do not simulate a successful online match.
 
 New installations link compatibility adapters into the executable header instead
 of inserting them through the launch environment. Older corrected-IPA installations
 need one reinstall with 1.5.4 to receive this loading fix. Replacement restores the
 previous app on failure and does not delete download folders or account stores.
 
-Options: Show macOS title bar and window buttons (off by default). Changes apply on the next Fortnite launch. Discord Rich Presence is included; the pass badge requires explicit user confirmation.
+Options: macOS title bar and window buttons are on by default. A separate Enable Discord Rich Presence checkbox controls RPC. Both choices apply on the next Fortnite launch; existing explicit preferences are preserved. The pass badge requires explicit user confirmation.
 
 Version 1.6.3 fixes Finder startup/session discovery when protected container
 metadata is unreadable. The game announces only its nonsecret container UUID;
@@ -64,3 +64,5 @@ from Finder. The RPC reads the current game's detected container directly instea
 of protected container metadata. Current first-person Zero Build playlists are
 recognized. No new Epic sign-in or game-data reinstall is required for this RPC fix.
 Normal keychain authorization can still be requested after a native signature change.
+
+Version 1.6.5 includes the tested Continue Run movie-path compatibility fix, dynamic RPC names without an appended second playlist label, and the expanded Options window. The movie fix preserves the game executable and does not hide the waiting screen or override server readiness.

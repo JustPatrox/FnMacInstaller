@@ -2,11 +2,19 @@ import AppKit
 import Foundation
 import Darwin
 
+// Explicit metadata fixture; production contains no fixed ID/name mapping.
+func fixtureLog(started: Date, logURL: URL? = nil, logLocator: (() -> URL?)? = nil) -> FortnitePresenceLog {
+ let experiences=["experience_br":"Battle Royale","experience_brotherbouquet":"Battle Royale First-Person"]
+ let playlists=["playlist_nobuildbr_solo":"Zero Build - Solo","playlist_brotherbouquet_nobuild_solo":"Zero Build - Solo"]
+ return FortnitePresenceLog(started:started,logURL:logURL,logLocator:logLocator,
+  experienceTitle:{experiences[$0]},playlistTitle:{playlists[$0]})
+}
+
 func require(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { print("DISCORD_TEST_FAIL=" + message); exit(1) }
 }
 if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--replay-safe", let epoch = Double(CommandLine.arguments[3]) {
-    let log = FortnitePresenceLog(started: Date(timeIntervalSince1970: epoch), logURL: URL(fileURLWithPath: CommandLine.arguments[2]))
+    let log = fixtureLog(started: Date(timeIntervalSince1970: epoch), logURL: URL(fileURLWithPath: CommandLine.arguments[2]))
     for _ in 0..<8 { _ = log.update() }
     var context = log.context; context.pass = .free
     let activity = FortnitePresence.activity(context: context, started: Date(timeIntervalSince1970: epoch))
@@ -15,7 +23,7 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--replay-saf
 }
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--inspect" {
     guard let pid = Int32(CommandLine.arguments[2]), let app = NSRunningApplication(processIdentifier: pid), let started = app.launchDate else { print("GAME_PROCESS_NOT_FOUND"); exit(1) }
-    let log = FortnitePresenceLog(started: started)
+    let log = fixtureLog(started: started)
     print("LAUNCH_EPOCH=\(started.timeIntervalSince1970)")
     print("LOG_DISCOVERED=\(FortnitePresenceLog.locate() != nil)")
     print("LOG_PHASE=" + log.update().rawValue)
@@ -49,7 +57,7 @@ let formatter = DateFormatter()
 formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = TimeZone(secondsFromGMT: 0)
 formatter.dateFormat = "yyyy.MM.dd-HH.mm.ss:SSS"
 func line(_ body: String, at date: Date = Date()) -> String { "[" + formatter.string(from: date) + "][001]" + body }
-let state = FortnitePresenceLog(started: started)
+let state = fixtureLog(started: started)
 require(state.phase == .playing, "unknown phase must not invent lobby")
 state.consume(line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play", at: now.addingTimeInterval(-60)))
 require(state.phase == .playing, "stale log ignored")
@@ -89,18 +97,18 @@ try manager.createDirectory(at:finderLog.deletingLastPathComponent(),withInterme
 let finderLines = [line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play"),line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_NoBuildBR_Solo]")]
 try Data((finderLines.joined(separator:"\n")+"\n").utf8).write(to:finderLog)
 require(FortnitePresenceLog.locate(containers:temporary.appendingPathComponent("finder-containers")) == nil,"no readable container metadata fixture")
-let finderReader = FortnitePresenceLog(started:started,logLocator:{ finderLog })
-require(finderReader.update() == .lobby && finderReader.context.mode == .zeroBuild,"verified launch container restores mode without metadata")
+let finderReader = fixtureLog(started:started,logLocator:{ finderLog })
+require(finderReader.update() == .lobby && finderReader.context.variantName == "Zero Build - Solo","verified launch container restores mode without metadata")
 require(FortnitePresence.activity(context:finderReader.context,started:started)["details"] as? String == "Zero Build - Solo","Finder activity includes mode details")
 // A temporarily missing file must retry the same verified launch, not fall back
 // to an ambiguous container scan or retain another game's context.
 let lateLog = finderRoot.appendingPathComponent("Data/Documents/FortniteGame/Saved/Logs/Late.log")
-let lateReader = FortnitePresenceLog(started:started,logLocator:{lateLog})
+let lateReader = fixtureLog(started:started,logLocator:{lateLog})
 require(lateReader.update() == .playing,"missing verified log stays unknown")
 try Data((finderLines.joined(separator:"\n")+"\n").utf8).write(to:lateLog)
 Thread.sleep(forTimeInterval:1.05)
-require(lateReader.update() == .lobby && lateReader.context.mode == .zeroBuild,"late log discovery retries verified launch")
-let tail = FortnitePresenceLog(started: started, logURL: logURL)
+require(lateReader.update() == .lobby && lateReader.context.variantName == "Zero Build - Solo","late log discovery retries verified launch")
+let tail = fixtureLog(started: started, logURL: logURL)
 require(tail.update() == .lobby, "initial log tail")
 let append = try FileHandle(forWritingTo: logURL); try append.seekToEnd()
 let matchLine = line("LogWorld: Bringing World /Vega_Map/Maps/Vega_Terrain.Vega_Terrain up for play")
@@ -122,7 +130,7 @@ try manager.copyItem(at: container, to: duplicate)
 require(FortnitePresenceLog.locate(containers: temporary.appendingPathComponent("containers")) == nil, "ambiguous containers do not guess")
 try manager.removeItem(at: logURL)
 try manager.createSymbolicLink(at: logURL, withDestinationURL: duplicate.appendingPathComponent("Data/Documents/FortniteGame/Saved/Logs/FortniteGame.log"))
-let linkedLog = FortnitePresenceLog(started: started, logURL: logURL)
+let linkedLog = fixtureLog(started: started, logURL: logURL)
 require(linkedLog.update() == .playing, "symlink log rejected")
 let activity = FortnitePresence.activity(phase: .match, started: started)
 require((activity["assets"] as? [String: String])?["large_image"] == FortnitePresence.artworkURL, "current purple app icon")
@@ -137,24 +145,25 @@ require(DiscordPresenceMonitor(app: .current, lockDirectory: lockDirectory) == n
 withExtendedLifetime(first) {}
 
 // Exact templates observed in the game's shipping log, with private identifiers replaced.
-let richLog = FortnitePresenceLog(started: started)
+let richLog = fixtureLog(started: started)
 richLog.consume(line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play"))
 richLog.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_br v18 PlayersPerSquad=2[LinkOptions] MaxPartySize=2[LinkOptions:Squad]"))
 richLog.consume(line("LogMatchmaking: [MemberCoordinator:TEST][init_succeeded] GroupMembers=[MCP:1 (PRIVATE_A),MCP:2 (PRIVATE_B)]"))
-require(richLog.context.mode == .battleRoyale && richLog.context.squadCapacity == 2, "observed lobby mode/capacity")
+require(richLog.context.modeName == "Battle Royale" && richLog.context.squadCapacity == 2, "observed lobby mode/capacity")
 require(richLog.context.partySize == 2 && richLog.context.partyCapacity == 2, "observed group count, no identifiers retained")
 richLog.consume(line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_NoBuildBR_Solo]"))
-require(richLog.context.mode == .zeroBuild && richLog.context.squadCapacity == 1, "selected lobby product preload")
+require(richLog.context.variantName == "Zero Build - Solo" && richLog.context.squadCapacity == nil, "selected lobby product preload")
 richLog.consume(line("LogStreaming: Loading arbitrary Playlist_DefaultSquad"))
-require(richLog.context.mode == .zeroBuild, "generic asset loading is not selected mode evidence")
+require(richLog.context.variantName == "Zero Build - Solo", "generic asset loading is not selected mode evidence")
 richLog.consume(line("LogMatchmaking: [MatchmakingClient:TEST][register] AccountId=[DO_NOT_PUBLISH]"))
 require(richLog.phase == .queued, "queue transition")
 richLog.consume(line("LogMatchmaking: [MatchmakingClient:TEST][client_match_assigned]"))
 require(richLog.phase == .joining, "match found transition")
 richLog.consume(line("LogMatchmaking: [FortLinksMatchmaking:TEST][squadfill_source] LinkCode [playlist_nobuildbr_solo]"))
 richLog.consume(line("LogFort: PLAYLIST: Playlist Object replicated to client PlaylistName is Playlist_NoBuildBR_Solo (Client Only)"))
+richLog.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_br v18 PlayersPerSquad=1[LinkOptions] MaxPartySize=1[LinkOptions]"))
 richLog.consume(line("LogWorld: Bringing World /Vega_Map/Maps/Vega_Terrain.Vega_Terrain up for play"))
-require(richLog.context.mode == .zeroBuild && richLog.context.squadCapacity == 1, "actual Zero Build playlist")
+require(richLog.context.variantName == "Zero Build - Solo" && richLog.context.squadCapacity == 1, "actual playlist and observed capacity, not an ID suffix guess")
 require(richLog.context.matchStarted != nil, "match timer starts at observed world event")
 let matchStart = richLog.context.matchStarted
 richLog.consume(line("LogWorld: Bringing World /Vega_Map/Maps/SubMap.SubMap up for play"))
@@ -163,7 +172,7 @@ var rich = richLog.context; rich.partySize = 1; rich.pass = .free
 let freeActivity = FortnitePresence.activity(context: rich, started: started)
 let freeAssets = freeActivity["assets"] as! [String: String]
 require(freeAssets["small_image"] == "freepass" && freeAssets["small_text"] == "Free Pass", "original free pass badge")
-require(freeActivity["details"] as? String == "Zero Build - Solo", "original-style mode line")
+require(freeActivity["details"] as? String == "Battle Royale", "original-style mode line")
 require((freeActivity["party"] as? [String: [Int]])?["size"] == [1,1], "party size and capacity")
 require((freeActivity["timestamps"] as? [String: Int])?["start"] == Int(matchStart!.timeIntervalSince1970), "match timer payload")
 rich.pass = .premium; rich.level = 42
@@ -174,18 +183,49 @@ require((FortnitePresence.activity(context: rich, started: started)["assets"] as
 rich.partySize = 3; rich.partyCapacity = 1
 require(FortnitePresence.activity(context: rich, started: started)["party"] == nil, "conflicting party values omitted")
 richLog.consume(line("LogFort: PLAYLIST: PlaylistName is Unknown_Personal_Island_Code"))
-require(richLog.context.mode == nil && richLog.context.partyCapacity == nil, "unknown playlist never leaks island code or old mode")
+require(richLog.context.variantName == nil && richLog.context.partyCapacity == nil, "unknown playlist never leaks island code or old mode")
 richLog.consume(line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play"))
 require(richLog.context.matchStarted == nil, "return to lobby resets match timer")
 
-let firstPerson = FortnitePresenceLog(started: started)
+let firstPerson = fixtureLog(started: started)
 firstPerson.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_brotherbouquet v1 PlayersPerSquad=1[LinkOptions] MaxPartySize=1[LinkOptions:Squad]"))
-require(firstPerson.context.mode == .zeroBuild,"44.00 first-person experience is Zero Build")
+require(firstPerson.context.modeName == "Battle Royale First-Person","44.00 first-person has its own mode")
 firstPerson.consume(line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_BrotherBouquet_NoBuild_Solo]"))
 firstPerson.consume(line("LogFort: PLAYLIST: Playlist Object replicated to client PlaylistName is Playlist_BrotherBouquet_NoBuild_Solo (Client Only)"))
-require(FortnitePresence.activity(context:firstPerson.context,started:started)["details"] as? String == "Zero Build - Solo","44.00 first-person playlist retained")
+require(FortnitePresence.activity(context:firstPerson.context,started:started)["details"] as? String == "Battle Royale First-Person","44.00 first-person playlist retained")
 firstPerson.consume(line("LogFort: PLAYLIST: PlaylistName is Unknown_Private_NoBuild_Solo"))
-require(firstPerson.context.mode == nil,"unknown NoBuild strings are not guessed")
+require(firstPerson.context.variantName == nil,"unknown NoBuild strings are not guessed")
+
+let canceledQueue = fixtureLog(started:started)
+canceledQueue.consume(line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play"))
+canceledQueue.consume(line("LogMatchmaking: [MatchmakingClient:CLIENT_A][register]"))
+require(canceledQueue.phase == .queued,"registered queue entered")
+canceledQueue.consume(line("LogMatchmaking: [MatchmakingClient:CLIENT_A][unregister]"))
+require(canceledQueue.phase == .lobby,"unregister cancels queue without another world load")
+canceledQueue.consume(line("LogMatchmaking: [MatchmakingClient:CLIENT_OLD][register]"))
+canceledQueue.consume(line("LogMatchmaking: [MatchmakingClient:CLIENT_NEW][register]"))
+canceledQueue.consume(line("LogMatchmaking: [MatchmakingClient:CLIENT_OLD][unregister]"))
+require(canceledQueue.phase == .queued,"old coordinator cancellation does not cancel new queue")
+canceledQueue.consume(line("LogMatchmaking: [MatchmakingClient:CLIENT_NEW][client_match_assigned]"))
+canceledQueue.consume(line("LogMatchmaking: [MatchmakingClient:CLIENT_NEW][unregister]"))
+require(canceledQueue.phase == .joining,"unregister during assignment is not lobby")
+canceledQueue.consume(line("LogMatchmaking: [MemberCoordinator:GROUP][shutdown_await_canceled] BarrierId=[ReadyUp]"))
+require(canceledQueue.phase == .lobby,"explicit ready-up cancellation returns lobby")
+canceledQueue.consume(line("LogWorld: Bringing World /Vega_Map/Maps/Vega_Terrain.Vega_Terrain up for play"))
+canceledQueue.consume(line("LogMatchmaking: [MemberCoordinator:GROUP][shutdown_await_canceled] BarrierId=[ReadyUp]"))
+require(canceledQueue.phase == .match,"late ready-up cleanup does not erase a real match")
+firstPerson.consume(line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_BrotherBouquet_NoBuild_Solo]"))
+firstPerson.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_br v18 PlayersPerSquad=1[LinkOptions] MaxPartySize=1[LinkOptions]"))
+require(firstPerson.context.modeName == "Battle Royale","switch from first-person to BR clears first-person mode")
+firstPerson.consume(line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_NoBuildBR_Solo]"))
+firstPerson.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_br v18 PlayersPerSquad=2[LinkOptions] MaxPartySize=2[LinkOptions]"))
+require(firstPerson.context.variantName == "Zero Build - Solo","same BR experience retains explicitly selected Zero Build")
+require(!DiscordPollingActivity.options.contains(.idleSystemSleepDisabled),"RPC polling lease permits idle system sleep")
+var pollingBegins=0,pollingEnds=0
+let polling=DiscordPollingActivity(begin:{_,_ in pollingBegins+=1;return NSObject()},end:{_ in pollingEnds+=1})
+polling.start();polling.start();require(pollingBegins==1,"polling activity is not duplicated")
+polling.stop();polling.stop();require(pollingEnds==1,"polling activity releases exactly once")
+polling.start();polling.stop();require(pollingBegins==2 && pollingEnds==2,"polling activity restart releases token")
 let suiteName = "FnMacPresenceTests-" + UUID().uuidString
 let preferences = UserDefaults(suiteName: suiteName)!
 defer { preferences.removePersistentDomain(forName: suiteName) }
@@ -216,4 +256,32 @@ while !handedOff && Date() < handoffDeadline { RunLoop.main.run(until: Date().ad
 require(handedOff, "background launch callback dispatched to main")
 print("DISCORD_MAIN_RUNLOOP_HANDOFF=PASS")
 
+let publicExperience = Data(#"{"code":"experience_future_987","title":"Future Tournament α"}"#.utf8)
+require(FortniteModeNames.experience(publicExperience,code:"EXPERIENCE_FUTURE_987") == "Future Tournament α","arbitrary official metadata code is supported")
+require(FortniteModeNames.experience(publicExperience,code:"experience_other") == nil,"response must match requested public code")
+require(FortniteModeNames.title("bad\nname") == nil && FortniteModeNames.title(String(repeating:"x",count:129)) == nil,"remote title bounds and control filtering")
+require(FortniteModeNames.key("../../account") == nil && FortniteModeNames.key("private@example.com") == nil,"only public identifier syntax")
+let publicPlaylists=Data(#"{"status":200,"data":[{"id":"Playlist_Future_987","name":"Entirely New Variant"}]}"#.utf8)
+require(FortniteModeNames.playlists(publicPlaylists)?["playlist_future_987"] == "Entirely New Variant","unlisted catalog variant is not limited to known modes")
+var dynamicNames=["experience_future_987":"Future Tournament α","experience_other_654":"Different New Game"]
+let dynamicLog=FortnitePresenceLog(started:started,experienceTitle:{dynamicNames[$0]})
+dynamicLog.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_future_987 v1"))
+require(dynamicLog.context.modeName == "Future Tournament α","runtime title comes from metadata provider")
+dynamicLog.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_other_654 v1"))
+dynamicNames["experience_future_987"]="Late response for prior selection";dynamicLog.refreshNames()
+require(dynamicLog.context.modeName == "Different New Game","late old result cannot overwrite selected mode")
+dynamicNames["experience_other_654"]="Renamed by Publisher";dynamicLog.refreshNames()
+require(dynamicLog.context.modeName == "Renamed by Publisher","metadata refresh needs no new game event or code patch")
+dynamicLog.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_unresolved_321 v1"))
+require(FortnitePresence.activity(context:dynamicLog.context,started:started)["details"] as? String == "Fortnite","missing metadata never reuses old mode or exposes raw code")
+let modeCache=temporary.appendingPathComponent("public-mode-cache");try manager.createDirectory(at:modeCache,withIntermediateDirectories:true)
+let cacheFile=modeCache.appendingPathComponent("names-v1.json")
+let cacheObject:[String:Any] = ["savedAt":Date().timeIntervalSince1970,"experiences":["experience_future_987":"Cached Public Name"],"playlists":["playlist_future_987":"Cached Public Variant"]]
+try JSONSerialization.data(withJSONObject:cacheObject).write(to:cacheFile)
+let offlineNames=FortniteModeNames(cacheDirectory:modeCache,networkEnabled:false)
+require(offlineNames.experienceTitle("experience_future_987") == "Cached Public Name" && offlineNames.playlistTitle("playlist_future_987") == "Cached Public Variant","offline public cache without network or game credentials")
+let symlinkCache=temporary.appendingPathComponent("symlink-mode-cache");try manager.createDirectory(at:symlinkCache,withIntermediateDirectories:true)
+try manager.createSymbolicLink(at:symlinkCache.appendingPathComponent("names-v1.json"),withDestinationURL:cacheFile)
+require(FortniteModeNames(cacheDirectory:symlinkCache,networkEnabled:false).experienceTitle("experience_future_987") == nil,"cache symlinks are not followed")
+print("DISCORD_DYNAMIC_MODE_METADATA=PASS")
 print("DISCORD_STATE_TESTS=PASS")

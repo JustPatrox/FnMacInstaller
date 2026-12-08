@@ -11,7 +11,9 @@ xcrun swiftc -O -sdk "$(xcrun --show-sdk-path)" -module-cache-path "$WORK/cache"
 "$ROOT/Tests/pointer-tests.sh"
 "$ROOT/Tests/discord-tests.sh"
 "$ROOT/Tests/rpc-mode-tests.sh"
+"$ROOT/Tests/rpc-state-tests.sh"
 "$ROOT/Tests/options-tests.sh"
+"$ROOT/Tests/movie-tests.sh"
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --default-destination
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --presentation-check
 "$ROOT/Tests/discovery-tests.sh"

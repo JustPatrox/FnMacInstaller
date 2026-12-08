@@ -46,9 +46,9 @@ Updates to the actual game version or changes requiring a new game executable st
 
 ### Original-style presence details
 
-Presence now uses the original registered `freepass` / `battlepass` small-image assets, including a tooltip. The main image keeps the purple F chosen for this project; Creative can use the original `creative` artwork when its playlist is explicitly identified. This reproduces supported Discord fields and visual conventions, not Epic's closed-source integration byte for byte.
+Presence now uses the original registered `freepass` / `battlepass` small-image assets, including a tooltip. The main image keeps the purple F chosen for this project. This reproduces supported Discord fields and visual conventions, not Epic's closed-source integration byte for byte.
 
-Current-launch log events can supply Battle Royale / Zero Build / Creative / Reload mode names, Solo/Duos/Trios/Squads, queue/match-found transitions, and party count/capacity. Only recognized playlist values and bounded numeric counts are published. In a match, the timer starts at the observed world-start event rather than counting time spent in the lobby. The activity updates when any supported detail changes, not only when the phase changes. Unknown island codes, account/member identifiers and join secrets are omitted. Join/spectate actions are not advertised without a working, authorized join mechanism.
+Current-launch log events identify the selected public experience/playlist and supply queue, match-found and world transitions plus bounded party counts. Names come from public metadata rather than a fixed list of modes. The resolved experience title is displayed on its own; a playlist title is only a fallback, never an appended second mode. In a match, the timer starts at the observed world-start event. Account/member identifiers and join secrets are never published. Join/spectate actions are not advertised without a working, authorized join mechanism.
 
 The shipping logs inspected here do **not** confirm Battle Pass ownership or the live season level. `CachedPlayerLevel=0` and loaded Battle Pass plugin names are not treated as ownership/progress evidence. The small badge is therefore based on explicit user confirmation, never inferred from skins, installed assets or purchases. For example, after confirming the account uses the free pass:
 
@@ -82,11 +82,11 @@ The original iOS code may start `SKReceiptRefreshRequest` automatically. That AP
 
 `Choose IPA…` and `Options…` form one centered action row. Options opens a resizable, scrollable window whose sections start at the top; settings are defined by descriptors so more sections/rows can be added without replacing the window.
 
-`Show macOS title bar and window buttons` is **off by default** for a clean Fortnite window. Enable it to show the native red/yellow/green controls and title bar. It controls only macOS window chrome, not Fortnite's Jugar/Season/Shop navigation. The choice is saved on this Mac and applies on the next game launch; no IPA reinstall is needed. The unsandboxed installer/launcher share a small preferences domain. The launcher passes the selected boolean explicitly and aligns the KBM IPA’s existing borderless setting through a volatile NSArgumentDomain override, before its window constructors run. Saved in-game borderless preferences are not overwritten. Fullscreen remains managed by macOS; resizing and scene delegates are preserved.
+`Show macOS title bar and window buttons` is **on by default**. Disable it for a clean Fortnite window without native red/yellow/green controls or title. Previously saved explicit choices are preserved. It controls only macOS window chrome, not Fortnite's Jugar/Season/Shop navigation. The choice is saved on this Mac and applies on the next game launch; no IPA reinstall is needed. The unsandboxed installer/launcher share a small preferences domain. The launcher passes the selected boolean explicitly and aligns the KBM IPA’s existing borderless setting through a volatile NSArgumentDomain override, before its window constructors run. Saved in-game borderless preferences are not overwritten. Fullscreen remains managed by macOS; resizing and scene delegates are preserved.
 
 The window adapter also restores the standard controls' shared container, which KBM can hide independently of the buttons. Per-window KVO keeps the chosen chrome policy consistent when later borderless writes arrive, rather than waiting for the one-second fallback timer. Only enrolled game windows and their standard chrome views are observed; panels, unrelated windows, game content, and native fullscreen transitions are left alone. Regression tests reproduce a hidden parent and 100 later hide/style writes, verify the off state, and verify suspension/restoration around fullscreen notifications.
 
-When enabled, the native title and window buttons overlay the game itself: the content fills the title area and the native titlebar background is transparent. There is no separate black strip, blur or visual-effect overlay. KBM's volatile borderless-rendering argument stays enabled in both visibility states; the option controls the native title/buttons rather than reserving another content band. The default remains off and fullscreen chrome remains controlled by macOS.
+When enabled, the native title and window buttons overlay the game itself: the content fills the title area and the native titlebar background is transparent. There is no separate black strip, blur or visual-effect overlay. KBM's volatile borderless-rendering argument stays enabled in both visibility states; the option controls the native title/buttons rather than reserving another content band. The default is on; fullscreen chrome remains controlled by macOS.
 
 This release includes the verified receipt-refresh scope correction and native Discord Rich Presence described below. The unfinished mouse-lock experiment remains opt-in for development (`FNMAC_EXPERIMENTAL_POINTER_LOCK=1`) and is **not** enabled or advertised as fixed for public users.
 
@@ -94,7 +94,7 @@ This release includes the verified receipt-refresh scope correction and native D
 
 The native launcher contains a lightweight local Discord IPC client, using the public Fortnite RPC application identity `432980957394370572`, verified against Discord's [application metadata](https://discord.com/api/v10/applications/432980957394370572/rpc). Its old registered `fortnite` image is the blue F. Rich Presence instead uses the same current purple F as the installed app, published as a standard PNG at a pinned public repository revision (`Assets/FortniteRPC.png`), using Discord's documented external-image URL support. This changes only `assets.large_image`, not the app/installer icons or the IPA. This is a custom integration, not Epic's original integration or an endorsement. Discord's newer detectable-game identity is not substituted for the RPC identity.
 
-The accessory launcher stays alive while its game process runs. It sends only the game title, `Playing` / `Loading` / `In Lobby` / `In a Match`, the game launch timestamp and the artwork key. Lobby/match transitions come from current-launch world-loading events in the local game log, read in bounded 256 KB chunks (8 MB per poll, at most 64 MB of startup history). Rotation and in-place rewrites are detected. Missing/unreadable/ambiguous logs fall back to generic `Playing`; no match statistics, mode or party size are invented. Epic account names, tokens, server addresses, raw log text and join secrets are never sent. The embedded IPA and third-party libraries are not changed by RPC.
+The accessory launcher stays alive while its game process runs. It sends resolved public experience/variant titles, the observed lifecycle phase, launch/match timestamp, artwork, observed party counts and an explicitly confirmed pass badge when available. Lobby/match transitions come from current-launch world-loading events in the local game log, read in bounded 256 KB chunks (8 MB per poll, at most 64 MB of startup history). Rotation and in-place rewrites are detected. Missing/unreadable/ambiguous logs fall back to generic `Playing`; no match statistics, mode or party size are invented. Epic account names, tokens, server addresses, raw log text and join secrets are never sent. The embedded IPA and third-party libraries are not changed by RPC.
 
 Discord must be running with activity sharing enabled. The integration does not change Discord's privacy settings or request an OAuth/account token. Discord absence or a protocol failure does not block game startup; it retries in the background. The monitor acknowledges local activity/clear responses and disconnects when the game ends. An IPC acknowledgment is not proof that a remote friend can see the card.
 
@@ -107,9 +107,9 @@ Handshake-only diagnostics (no game launch or activity publication):
 To disable this integration on subsequent launches:
 
 ```sh
-defaults write local.fnmacinstaller.fortnite DiscordRichPresenceEnabled -bool false
+defaults write local.fnmacinstaller.options DiscordRichPresenceEnabled -bool false
 # Restore the default:
-defaults delete local.fnmacinstaller.fortnite DiscordRichPresenceEnabled
+defaults write local.fnmacinstaller.options DiscordRichPresenceEnabled -bool true
 ```
 
 `--no-discord-rpc` disables it for one launch. The implementation follows Discord's [documented IPC framing and SET_ACTIVITY command](https://docs.discord.com/developers/topics/rpc). `Tests/discord-tests.sh` uses synthetic logs and a private mock socket, never fabricated activity on a real Discord account.
@@ -176,4 +176,20 @@ New sessions use one native-owned encrypted macOS keychain item (`local.fnmacins
 ### RPC mode recovery from Finder
 The native RPC monitor now uses the current game's per-launch container-UUID announcement, just like the session bridge. It does not need to read protected container metadata to find the log. Startup retries the same verified log location if the file is not yet present. Existing ownership/symlink checks, bounded reads, current-launch timestamp filtering and the output allowlist remain.
 
-Fortnite 44.00's explicitly observed `Playlist_BrotherBouquet_NoBuild_*` variants and `experience_brotherbouquet` are recognized as Zero Build. Generic unknown island/playlist codes are still omitted, never published as arbitrary activity text.
+Selected experience and playlist events supply lookup IDs; arbitrary asset-loading messages are not treated as mode selections. Unknown titles remain generic rather than reusing a previous mode or exposing a raw code.
+
+### RPC first-person title and queue cancellation
+Mode names are resolved dynamically, without a compiled enum or playlist-ID/name table. The selected public experience code is resolved against [Epic’s public Fortnite Data API](https://api.fortnite.com/ecosystem/v1/docs/); playlist variant names come from the complete [Fortnite-API catalog](https://fortnite-api.com/v1/playlists?language=en), a separate community service. Both are fetched asynchronously with an ephemeral HTTP session and a bounded local public-metadata cache. No Epic/Apple login, game cookies or account tokens are used. Late results are keyed by the requested code and cannot replace a newer selection. Unknown/unavailable names fall back to `Fortnite`, never a guessed title or raw identifier. The resulting labels use current published game metadata; they are not claimed to be the exact wording of Epic’s original Discord integration. Queue cancellation handles the observed client unregister and ReadyUp cancellation events; old coordinator callbacks and normal post-assignment unregister do not erase newer queues or an active match.
+
+The native RPC monitor holds a process-scoped user-initiated activity while monitoring to keep background timer updates timely. Idle system sleep remains allowed; no global power preference is changed. The lease is released when monitoring ends. Bounded status-only RPC acknowledgements are available in Startup.log; account data and raw events are not logged.
+
+
+### Options: Discord Rich Presence
+
+`Options…` includes `Enable Discord Rich Presence`, enabled by default. Changes apply on the next game launch, not midway through a match. The UI persists this choice in the shared options domain and mirrors it to the legacy launcher preference so existing installed clients can also disable RPC on their next launch. A previously saved legacy disabled choice is migrated, not silently enabled. `--no-discord-rpc` still overrides the preference for one launch. `Reset to Defaults` enables both title-bar controls and RPC; explicit title-bar choices are otherwise preserved.
+
+The RPC card displays the resolved experience title alone when available. A playlist title is only a fallback when the experience title is unknown; it is not appended as a second mode. This is generic formatting, not a hardcoded exception for a named playlist.
+
+### Continue Run movie-path compatibility
+
+The installer now packages the tested read-only fallback for the three BrightCalm transition movies. It handles the observed virtual and normalized absolute asset paths, retries only `ENOENT` reads and preserves unrelated files, writes and other errors. Original function addresses are held outside rebindable import slots to avoid the reproduced recursion with KBM file hooks. The installed game was confirmed to continue successfully with zero Bink open errors; the installer regression tests cover file reads and hook coexistence, not a claim about every future game build. This is a filesystem compatibility adapter; it does not force server readiness or hide the waiting UI.

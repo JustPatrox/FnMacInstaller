@@ -3,7 +3,13 @@ import AppKit
 enum FnMacOptions {
     static let domain = "local.fnmacinstaller.options"
     static let titleBarKey = "ShowFortniteTitleBar"
-    static var defaults: UserDefaults { UserDefaults(suiteName: domain)! }
+    static let discordRPCKey = "DiscordRichPresenceEnabled"
+    static var legacyDefaults: UserDefaults { UserDefaults(suiteName: "local.fnmacinstaller.fortnite")! }
+    static var defaults: UserDefaults {
+        let store=UserDefaults(suiteName: domain)!
+        prepareDefaults(in:store,legacy:legacyDefaults)
+        return store
+    }
     struct Definition {
         let key: String
         let section: String
@@ -14,11 +20,36 @@ enum FnMacOptions {
     // Additional settings belong here; the window builds its sections/rows from this list.
     static let definitions = [Definition(key: titleBarKey, section: "Fortnite Window",
         title: "Show macOS title bar and window buttons",
-        detail: "Overlay the title and red, yellow and green buttons on the game. No background strip or blur. Off hides them.", defaultValue: false)]
+        detail: "Overlay the title and red, yellow and green buttons on the game. No background strip or blur. Off hides them.", defaultValue: true),
+        Definition(key: discordRPCKey, section: "Discord",
+        title: "Enable Discord Rich Presence",
+        detail: "Show your current game mode and lobby or match status in Discord while Fortnite is running.", defaultValue: true)]
+    static func prepareDefaults(in store:UserDefaults, legacy:UserDefaults?) {
+        var changed=false
+        for definition in definitions where store.object(forKey:definition.key) as? Bool == nil {
+            let previous = definition.key == discordRPCKey ? legacy?.object(forKey:discordRPCKey) as? Bool : nil
+            store.set(previous ?? definition.defaultValue,forKey:definition.key)
+            changed=true
+        }
+        if changed {store.synchronize()}
+    }
+    static func set(_ value:Bool, key:String, in store:UserDefaults, legacy:UserDefaults?) {
+        guard definitions.contains(where:{$0.key == key}) else {return}
+        store.set(value,forKey:key);store.synchronize()
+        // Older installed launchers already understand this preference. Keep
+        // their next-launch behavior consistent with the new Options checkbox.
+        if key == discordRPCKey {legacy?.set(value,forKey:key);legacy?.synchronize()}
+    }
+    static func reset(in store:UserDefaults, legacy:UserDefaults?) {
+        for definition in definitions {set(definition.defaultValue,key:definition.key,in:store,legacy:legacy)}
+    }
     static func value(_ definition: Definition, in store: UserDefaults = defaults) -> Bool {
         store.object(forKey: definition.key) as? Bool ?? definition.defaultValue
     }
-    static var showTitleBar: Bool { value(definitions[0]) }
+    static var showTitleBar: Bool { value(definitions.first{$0.key == titleBarKey}!) }
+    static func discordRPCEnabled(arguments:[String], in store:UserDefaults = defaults) -> Bool {
+        !arguments.contains("--no-discord-rpc") && value(definitions.first{$0.key == discordRPCKey}!,in:store)
+    }
     static var launchEnvironment: [String: String] { ["FNMAC_SHOW_TITLEBAR": showTitleBar ? "1" : "0"] }
     static func gameArguments(showTitleBar: Bool) -> [String] {
         // Keep KBM rendering to the top edge in both states. FrameCompat controls
@@ -35,9 +66,12 @@ private final class OptionsDocumentView: NSView {
 final class OptionsWindowController: NSWindowController {
     private var controls: [String: NSButton] = [:]
     private let store: UserDefaults
-    init(store: UserDefaults = FnMacOptions.defaults) {
+    private let legacyStore: UserDefaults?
+    init(store: UserDefaults = FnMacOptions.defaults, legacyStore:UserDefaults? = FnMacOptions.legacyDefaults) {
         self.store = store
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 340),
+        self.legacyStore=legacyStore
+        FnMacOptions.prepareDefaults(in:store,legacy:legacyStore)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "Options"
@@ -114,14 +148,11 @@ final class OptionsWindowController: NSWindowController {
     }
     @objc private func changed(_ sender: NSButton) {
         guard let key = sender.identifier?.rawValue, FnMacOptions.definitions.contains(where: { $0.key == key }) else { return }
-        store.set(sender.state == .on, forKey: key); store.synchronize()
+        FnMacOptions.set(sender.state == .on,key:key,in:store,legacy:legacyStore)
     }
     @objc private func resetDefaults() {
-        for definition in FnMacOptions.definitions {
-            store.removeObject(forKey: definition.key)
-            controls[definition.key]?.state = definition.defaultValue ? .on : .off
-        }
-        store.synchronize()
+        FnMacOptions.reset(in:store,legacy:legacyStore)
+        for definition in FnMacOptions.definitions {controls[definition.key]?.state = definition.defaultValue ? .on : .off}
     }
     @objc private func done() { close() }
 }

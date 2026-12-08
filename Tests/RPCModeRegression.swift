@@ -1,5 +1,13 @@
 import Foundation
 import Darwin
+
+// Explicit metadata fixture; production contains no fixed ID/name mapping.
+func fixtureLog(started: Date, logURL: URL? = nil, logLocator: (() -> URL?)? = nil) -> FortnitePresenceLog {
+ let experiences=["experience_br":"Battle Royale","experience_brotherbouquet":"Battle Royale First-Person"]
+ let playlists=["playlist_nobuildbr_solo":"Zero Build - Solo","playlist_brotherbouquet_nobuild_solo":"Zero Build - Solo"]
+ return FortnitePresenceLog(started:started,logURL:logURL,logLocator:logLocator,
+  experienceTitle:{experiences[$0]},playlistTitle:{playlists[$0]})
+}
 let fm=FileManager.default
 let root=fm.temporaryDirectory.appendingPathComponent("FnMacRPCMode-"+UUID().uuidString)
 try fm.createDirectory(at:root,withIntermediateDirectories:true)
@@ -11,17 +19,17 @@ try fm.createDirectory(at:log.deletingLastPathComponent(),withIntermediateDirect
 let lobby=line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play")
 try Data((lobby+line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_NoBuildBR_Solo]")).utf8).write(to:log)
 #if FIXED_RPC
-let reader=FortnitePresenceLog(started:started,logLocator:{log})
+let reader=fixtureLog(started:started,logLocator:{log})
 #else
 let legacy=FortnitePresenceLog.locate(containers:root)
-let reader=FortnitePresenceLog(started:started,logURL:legacy ?? root.appendingPathComponent("not-discovered.log"))
+let reader=fixtureLog(started:started,logURL:legacy ?? root.appendingPathComponent("not-discovered.log"))
 #endif
 _ = reader.update()
-let found=reader.context.mode == .zeroBuild && FortnitePresence.activity(context:reader.context,started:started)["details"] as? String == "Zero Build - Solo"
+let found=reader.context.variantName == "Zero Build - Solo" && FortnitePresence.activity(context:reader.context,started:started)["details"] as? String == "Zero Build - Solo"
 print("VERIFIED_CONTAINER_MODE="+(found ? "PASS":"FAIL"))
 try Data((lobby+line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_BrotherBouquet_NoBuild_Solo]")).utf8).write(to:log)
-let current=FortnitePresenceLog(started:started,logURL:log);_ = current.update()
-let recognized=current.context.mode == .zeroBuild && current.context.squadCapacity == 1
-print("CURRENT_ZERO_BUILD_PLAYLIST="+(recognized ? "PASS":"FAIL"))
+let current=fixtureLog(started:started,logURL:log);_ = current.update()
+let recognized=current.context.variantName == "Zero Build - Solo" && current.context.squadCapacity == nil
+print("CURRENT_FIRST_PERSON_PLAYLIST="+(recognized ? "PASS":"FAIL"))
 try fm.removeItem(at:root)
 exit(found && recognized ? 0:1)
