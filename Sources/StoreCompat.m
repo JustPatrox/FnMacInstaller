@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <StoreKit/SKError.h>
+#import "ProcessScope.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -19,6 +20,7 @@ static void recordStore(NSString *message) {
     write(STDERR_FILENO,data.bytes,data.length);
     const char *flag=getenv("FNMAC_SESSION_DIAGNOSTICS");
     if (flag && strcmp(flag,"1")==0) {
+        NSLog(@"%@",[line stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet]);
         NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FnMacStore.log"];
         int fd=open(path.fileSystemRepresentation,O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW|O_CLOEXEC,0600);
         if (fd>=0) {struct stat s;if(fstat(fd,&s)==0 && S_ISREG(s.st_mode) && s.st_size<32768)write(fd,data.bytes,data.length);close(fd);}
@@ -67,8 +69,11 @@ static void installStore(void) {
 __attribute__((constructor)) static void loadStore(void) {
     @autoreleasepool {
         NSString *identifier=NSBundle.mainBundle.bundleIdentifier;
-        if (![identifier isEqual:@"com.epicgames.FortniteGame"] &&
-            ![identifier isEqual:@"local.fnmacinstaller.storeprobe"]) return;
-        installStore();dispatch_async(dispatch_get_main_queue(),^{installStore();});
+        recordStore([NSString stringWithFormat:@"Bootstrap bundle=%@ receiptClass=%d queueClass=%d",identifier?:@"nil",NSClassFromString(@"SKReceiptRefreshRequest")!=Nil,NSClassFromString(@"SKPaymentQueue")!=Nil]);
+        if (!FnMacIsCompatibilityProcess()) return;
+        installStore();dispatch_async(dispatch_get_main_queue(),^{
+            recordStore([NSString stringWithFormat:@"Main-queue receiptClass=%d queueClass=%d",NSClassFromString(@"SKReceiptRefreshRequest")!=Nil,NSClassFromString(@"SKPaymentQueue")!=Nil]);
+            installStore();
+        });
     }
 }

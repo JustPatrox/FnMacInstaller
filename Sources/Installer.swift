@@ -372,7 +372,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 1.5.4 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 1.6.0 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -496,6 +496,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let subtitle = NSTextField(labelWithString: "Prepare a Mac copy with local signing. No Apple ID required.")
     let drop = DropArea(frame: .zero)
     let choose = NSButton(title: "Choose IPA…", target: nil, action: nil)
+    let optionsButton = NSButton(title: "Options…", target: nil, action: nil)
+    var optionsController: OptionsWindowController?
     let status = NSTextField(wrappingLabelWithString: "Destination: /Applications")
     let outputButton = NSButton(title: "Choose Output…", target: nil, action: nil)
     let outputLabel = NSTextField(wrappingLabelWithString: "")
@@ -617,6 +619,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         choose.action = #selector(pick)
         choose.bezelStyle = .rounded
         choose.keyEquivalent = "\r"
+        optionsButton.target = self
+        optionsButton.action = #selector(showOptions)
+        optionsButton.bezelStyle = .rounded
+        optionsButton.setAccessibilityIdentifier("installer.options")
+        let actions = NSStackView(views: [choose, optionsButton])
+        actions.orientation = .horizontal
+        actions.alignment = .centerY
+        actions.distribution = .fillEqually
+        actions.spacing = 12
         outputButton.target = self
         outputButton.action = #selector(pickOutput)
         outputButton.bezelStyle = .rounded
@@ -629,8 +640,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        for v in [heading, headerIcon, subtitle, drop, choose, status, spinner, outputButton, outputLabel, updateButton] { content.addSubview(v) }
-        for v in [heading, headerIcon, subtitle, drop, choose, status, spinner, outputButton, outputLabel, updateButton, dropContents] {
+        for v in [heading, headerIcon, subtitle, drop, actions, status, spinner, outputButton, outputLabel, updateButton] { content.addSubview(v) }
+        for v in [heading, headerIcon, subtitle, drop, actions, status, spinner, outputButton, outputLabel, updateButton, dropContents] {
             v.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
@@ -648,9 +659,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             drop.heightAnchor.constraint(equalToConstant: 150),
             dropContents.centerXAnchor.constraint(equalTo: drop.centerXAnchor),
             dropContents.centerYAnchor.constraint(equalTo: drop.centerYAnchor),
-            choose.topAnchor.constraint(equalTo: drop.bottomAnchor, constant: 16),
-            choose.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            outputButton.topAnchor.constraint(equalTo: choose.bottomAnchor, constant: 15),
+            actions.topAnchor.constraint(equalTo: drop.bottomAnchor, constant: 16),
+            actions.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            choose.widthAnchor.constraint(greaterThanOrEqualToConstant: 116),
+            optionsButton.widthAnchor.constraint(equalTo: choose.widthAnchor),
+            outputButton.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 15),
             outputButton.leadingAnchor.constraint(equalTo: drop.leadingAnchor),
             outputLabel.leadingAnchor.constraint(equalTo: outputButton.trailingAnchor, constant: 12),
             outputLabel.trailingAnchor.constraint(equalTo: drop.trailingAnchor),
@@ -667,12 +680,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if let pending { _ = start(pending); self.pending = nil }
-        DispatchQueue.main.asyncAfter(deadline:.now()+2) { self.checkForUpdates(manual:false) }
+        if CommandLine.arguments.contains("--ui-layout-check") {
+            content.layoutSubtreeIfNeeded()
+            let group = actions.convert(actions.bounds, to: content)
+            let centered = abs(group.midX - content.bounds.midX) < 1
+            print("INSTALL_ACTIONS_CENTERED=" + (centered ? "PASS" : "FAIL"))
+            print("INSTALL_ACTIONS_COUNT=\(actions.arrangedSubviews.count)")
+            exit(centered && actions.arrangedSubviews.count == 2 ? 0 : 2)
+        }
+        if CommandLine.arguments.contains("--preview-options") { showOptions() }
+        if !CommandLine.arguments.contains("--skip-updates") {
+            DispatchQueue.main.asyncAfter(deadline:.now()+2) { self.checkForUpdates(manual:false) }
+        }
         if let option = CommandLine.arguments.firstIndex(of: "--preview-completion"), CommandLine.arguments.count > option+1 {
             let folder = URL(fileURLWithPath: CommandLine.arguments[option+1], isDirectory: true)
             finished(Installation(app: folder.appendingPathComponent("Game.app"), launcher: nil, folder: folder,
                                   signature: CommandResult(status: 0, log: ""), platforms: ["MacOSX"]))
         }
+    }
+
+    @objc func showOptions() {
+        if optionsController == nil { optionsController = OptionsWindowController() }
+        optionsController?.showWindow(nil)
+        optionsController?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc func manualUpdateCheck() { checkForUpdates(manual:true) }

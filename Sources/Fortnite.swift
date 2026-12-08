@@ -2,6 +2,12 @@ import AppKit
 import Foundation
 import Darwin
 
+if CommandLine.arguments.contains("--discord-rpc-check") {
+    // Handshake only: does not launch Fortnite, publish activity, or request account data.
+    let connection = DiscordRPC()
+    do { try connection.connectAvailable(); print("DISCORD_RPC_READY: Fortnite"); exit(0) }
+    catch { print("DISCORD_RPC_UNAVAILABLE"); exit(1) }
+}
 let checkOnly = CommandLine.arguments.contains("--check")
 func stop(_ message: String, status: Int32) -> Never {
     if !checkOnly {
@@ -29,6 +35,16 @@ guard FileManager.default.fileExists(atPath: game.appendingPathComponent("Info.p
 guard !([game.path] + adapters.map(\.path)).contains(where: { $0.contains(":") }) else {
     stop("Move Fortnite.app to a path without a colon (:) before opening it.", status: 64)
 }
+if let index = CommandLine.arguments.firstIndex(of: "--discord-pass") {
+    guard index + 1 < CommandLine.arguments.count else { stop("Use --discord-pass free, premium or auto.", status: 64) }
+    let value = CommandLine.arguments[index + 1]
+    guard value == "auto" || FortnitePresence.PassKind(rawValue: value) != nil else { stop("Use --discord-pass free, premium or auto.", status: 64) }
+    do {
+        try FortnitePresence.confirmPass(value == "auto" ? nil : FortnitePresence.PassKind(rawValue: value), game: game)
+        print("DISCORD_PASS_CONFIRMED=" + value)
+        exit(0)
+    } catch { stop("The game version is missing; the pass was not changed.", status: 66) }
+}
 if checkOnly { print("READY: single Fortnite.app contains the game and all three adapters."); exit(0) }
 // Serialize bootstrap processes until the child is registered; no update can race a second launch.
 let startupDirectory = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
@@ -37,12 +53,32 @@ try? FileManager.default.createDirectory(at:startupDirectory,withIntermediateDir
 let startupPath = startupDirectory.appendingPathComponent(String(ReleaseUpdater.hash(Data(Bundle.main.bundleURL.path.utf8)).prefix(16))+".lock").path
 let startupLock = Darwin.open(startupPath,O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0o600)
 if startupLock >= 0 && flock(startupLock,LOCK_EX|LOCK_NB) != 0 { print("STARTUP_ALREADY_IN_PROGRESS");exit(0) }
+var presenceMonitor: DiscordPresenceMonitor?
+var opened = false
+func watchGame(_ app: NSRunningApplication) {
+    // NSWorkspace's completion may run off-main; its callback thread has no timer run loop.
+    if !Thread.isMainThread {
+        DispatchQueue.main.async { watchGame(app) }
+        return
+    }
+    opened = true
+    if startupLock >= 0 { flock(startupLock, LOCK_UN); Darwin.close(startupLock) }
+    guard !CommandLine.arguments.contains("--no-discord-rpc"),
+          UserDefaults.standard.object(forKey: "DiscordRichPresenceEnabled") as? Bool != false else { exit(0) }
+    guard let monitor = DiscordPresenceMonitor(app: app, lockDirectory: startupDirectory) else { exit(0) }
+    presenceMonitor = monitor
+    monitor.start()
+}
 let running = NSWorkspace.shared.runningApplications.filter {
-    $0.bundleIdentifier == "com.epicgames.FortniteGame" && !$0.isTerminated
+    !$0.isTerminated && ($0.bundleURL?.standardizedFileURL == game ||
+        ["com.epicgames.FortniteGame", "com.epicgames.fortnite"].contains($0.bundleIdentifier ?? ""))
 }
 if running.count == 1, let existing = running.first, existing.bundleURL?.standardizedFileURL == game {
     existing.activate(options: [])
     print("REUSED_PID=\(existing.processIdentifier)")
+    fflush(stdout)
+    watchGame(existing)
+    RunLoop.main.run()
     exit(0)
 }
 if !running.isEmpty { stop("Another copy of Fortnite is already running. Close it before opening this installation to avoid download-session conflicts.", status: 4) }
@@ -81,6 +117,12 @@ if linked {
     config.environment = ["DYLD_INSERT_LIBRARIES": adapters.map(\.path).joined(separator: ":")]
     print("ADAPTER_LOADING=LEGACY_ENVIRONMENT")
 }
+// Native preferences are passed explicitly into the sandboxed game process.
+config.environment.merge(FnMacOptions.launchEnvironment) { _, new in new }
+config.arguments = FnMacOptions.gameArguments(showTitleBar: FnMacOptions.showTitleBar)
+if ProcessInfo.processInfo.environment["FNMAC_EXPERIMENTAL_POINTER_LOCK"] == "1" {
+    config.environment["FNMAC_EXPERIMENTAL_POINTER_LOCK"] = "1"
+}
 if CommandLine.arguments.contains("--session-diagnostics") {
     config.environment["FNMAC_SESSION_DIAGNOSTICS"] = "1"
 }
@@ -88,7 +130,10 @@ NSWorkspace.shared.openApplication(at: game, configuration: config) { app, error
     if let error { stop("Could not open Fortnite: " + error.localizedDescription, status: 1) }
     guard let app else { stop("macOS did not return a running application.", status: 2) }
     print("OPENED_PID=\(app.processIdentifier)")
-    exit(0)
+    fflush(stdout)
+    watchGame(app)
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 40) { stop("Timed out waiting for macOS to open Fortnite.", status: 3) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
+    if !opened { stop("Timed out waiting for macOS to open Fortnite.", status: 3) }
+}
 RunLoop.main.run()

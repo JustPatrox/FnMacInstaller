@@ -1,5 +1,11 @@
 // Mock StoreKit classes: no Apple login, network request or purchase is performed.
 #import <Foundation/Foundation.h>
+#ifdef FNMAC_SPOOFED_BUNDLE_ID
+// Simulate the supplied tweak changing the runtime getter, not the real plist.
+@implementation NSBundle (FnMacSpoofedIdentityFixture)
+- (NSString *)bundleIdentifier { return @"com.epicgames.fortnite"; }
+@end
+#endif
 static int receiptStarts,productStarts,productCancels;
 @interface SKRequest:NSObject
 @property(nonatomic,weak) id delegate;

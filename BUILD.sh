@@ -29,14 +29,14 @@ make_icon() {
 make_icon Assets/fnmaclogo.png FnMacInstaller "$APP/Contents/Resources/FnMacInstaller.icns"
 make_icon Assets/Fortnite.png Fortnite "$GAME/Contents/Resources/Fortnite.icns"
 cp Sources/Fortnite.swift "$WORK/main.swift"
-xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift Sources/AdapterLoader.swift "$WORK/main.swift" -o "$GAME/Contents/MacOS/Fortnite"
-xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -Wno-deprecated-declarations -framework Foundation -framework Security -install_name @rpath/FnMacMemoryCompat.dylib Sources/MemoryCompat.c Sources/SessionCompat.m Sources/StoreCompat.m -o "$GAME/Contents/Resources/FnMacMemoryCompat.dylib"
-xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -framework Foundation -framework AppKit -framework QuartzCore -install_name @rpath/FnMacFrameCompat.dylib Sources/FrameCompat.m -o "$GAME/Contents/Resources/FnMacFrameCompat.dylib"
+xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift Sources/AdapterLoader.swift Sources/DiscordRPC.swift Sources/Options.swift "$WORK/main.swift" -o "$GAME/Contents/MacOS/Fortnite"
+xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -Wno-deprecated-declarations -framework Foundation -framework Security -install_name @rpath/FnMacMemoryCompat.dylib Sources/MemoryCompat.c Sources/SessionCompat.m Sources/StoreCompat.m Sources/ProcessScope.m -o "$GAME/Contents/Resources/FnMacMemoryCompat.dylib"
+xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -framework Foundation -framework AppKit -framework QuartzCore -install_name @rpath/FnMacFrameCompat.dylib Sources/FrameCompat.m Sources/PointerCompat.m Sources/TitleBarCompat.m -o "$GAME/Contents/Resources/FnMacFrameCompat.dylib"
 xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -framework Foundation -install_name @rpath/FnMacAudioCompat.dylib Sources/AudioCompat.m -o "$GAME/Contents/Resources/FnMacAudioCompat.dylib"
 for LIB in "$GAME/Contents/Resources/"*.dylib; do /usr/bin/codesign --force --sign - --timestamp=none "$LIB"; done
 /usr/bin/codesign --force --sign - --timestamp=none "$GAME"
 cp Sources/Installer.swift "$WORK/main.swift"
-xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift Sources/SupportedBuilds.swift Sources/AdapterLoader.swift Sources/InstallTransaction.swift "$WORK/main.swift" -o "$APP/Contents/MacOS/FnMacInstaller"
+xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift Sources/SupportedBuilds.swift Sources/AdapterLoader.swift Sources/InstallTransaction.swift Sources/Options.swift "$WORK/main.swift" -o "$APP/Contents/MacOS/FnMacInstaller"
 # Strip only Finder metadata/resource forks disallowed by codesign from this build copy.
 # Preserve quarantine and all original source files/attributes.
 /usr/bin/xattr -rd com.apple.FinderInfo "$APP" 2>/dev/null || true

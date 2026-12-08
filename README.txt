@@ -47,3 +47,5 @@ New installations link compatibility adapters into the executable header instead
 of inserting them through the launch environment. Older corrected-IPA installations
 need one reinstall with 1.5.4 to receive this loading fix. Replacement restores the
 previous app on failure and does not delete download folders or account stores.
+
+Options: Show macOS title bar and window buttons (off by default). Changes apply on the next Fortnite launch. Discord Rich Presence is included; the pass badge requires explicit user confirmation.

@@ -44,6 +44,24 @@ This uses the existing updater and downloads only the compatibility package, not
 
 Updates to the actual game version or changes requiring a new game executable still require a suitable IPA and a new installation. Runtime compatibility fixes do not download the multi-GB game again.
 
+### Original-style presence details
+
+Presence now uses the original registered `freepass` / `battlepass` small-image assets, including a tooltip. The main image keeps the purple F chosen for this project; Creative can use the original `creative` artwork when its playlist is explicitly identified. This reproduces supported Discord fields and visual conventions, not Epic's closed-source integration byte for byte.
+
+Current-launch log events can supply Battle Royale / Zero Build / Creative / Reload mode names, Solo/Duos/Trios/Squads, queue/match-found transitions, and party count/capacity. Only recognized playlist values and bounded numeric counts are published. In a match, the timer starts at the observed world-start event rather than counting time spent in the lobby. The activity updates when any supported detail changes, not only when the phase changes. Unknown island codes, account/member identifiers and join secrets are omitted. Join/spectate actions are not advertised without a working, authorized join mechanism.
+
+The shipping logs inspected here do **not** confirm Battle Pass ownership or the live season level. `CachedPlayerLevel=0` and loaded Battle Pass plugin names are not treated as ownership/progress evidence. The small badge is therefore based on explicit user confirmation, never inferred from skins, installed assets or purchases. For example, after confirming the account uses the free pass:
+
+```sh
+/Applications/Fortnite.app/Contents/MacOS/Fortnite --discord-pass free
+# If the user confirms a purchased pass:
+/Applications/Fortnite.app/Contents/MacOS/Fortnite --discord-pass premium
+# Clear confirmation and omit the unverified badge:
+/Applications/Fortnite.app/Contents/MacOS/Fortnite --discord-pass auto
+```
+
+Confirmation is scoped to the embedded game's reported version and expires after 30 days. Change/reset it when switching Epic accounts or buying the pass. No Epic credentials, receipts, purchase APIs or game/server behavior are changed. The formatter supports a level tooltip if a reliable source supplies a level, but the current shipping integration does not invent it or claim live level detection.
+
 ### Remembering Epic sign-in
 
 The ad-hoc Catalyst process can receive `errSecMissingEntitlement` (`-34018`) when saving credentials with the iOS-style keychain. The local-storage adapter, bundled inside `FnMacMemoryCompat.dylib` to keep existing update clients compatible, routes only failed, exact generic-password requests to the user's native encrypted macOS keychain. String and NSData account/service identifiers are normalized for matching, including explicit local-only flags; their contents are never logged. It does not export credentials, save plaintext token files, modify Epic's authentication flow or grant keychain access groups. Unsupported/protected/synchronizable requests remain with the original API.
@@ -53,6 +71,38 @@ You may need to sign in once after installing this fix: a failed earlier write c
 ### Apple account prompt
 
 The original iOS code may start `SKReceiptRefreshRequest` automatically. That API requests App Store authentication. In this locally signed build the adapter returns `SKErrorPaymentNotAllowed` to the request delegate instead of starting the refresh, and reports Apple IAP as unavailable. It does not manufacture receipts, transactions or purchased access. Other product metadata requests are left unchanged. Epic sign-in and its server-side purchase entitlements are not replaced by this adapter.
+
+## Options and macOS window title bar (1.6.0)
+
+`Choose IPA…` and `Options…` form one centered action row. Options opens a resizable, scrollable window whose sections start at the top; settings are defined by descriptors so more sections/rows can be added without replacing the window.
+
+`Show macOS title bar and window buttons` is **off by default** for a clean Fortnite window. Enable it to show the native red/yellow/green controls and title bar. It controls only macOS window chrome, not Fortnite's Jugar/Season/Shop navigation. The choice is saved on this Mac and applies on the next game launch; no IPA reinstall is needed. The unsandboxed installer/launcher share a small preferences domain. The launcher passes the selected boolean explicitly and aligns the KBM IPA’s existing borderless setting through a volatile NSArgumentDomain override, before its window constructors run. Saved in-game borderless preferences are not overwritten. Fullscreen remains managed by macOS; resizing and scene delegates are preserved.
+
+This release includes the verified receipt-refresh scope correction and native Discord Rich Presence described below. The unfinished mouse-lock experiment remains opt-in for development (`FNMAC_EXPERIMENTAL_POINTER_LOCK=1`) and is **not** enabled or advertised as fixed for public users.
+
+## Discord Rich Presence
+
+The native launcher contains a lightweight local Discord IPC client, using the public Fortnite RPC application identity `432980957394370572`, verified against Discord's [application metadata](https://discord.com/api/v10/applications/432980957394370572/rpc). Its old registered `fortnite` image is the blue F. Rich Presence instead uses the same current purple F as the installed app, published as a standard PNG at a pinned public repository revision (`Assets/FortniteRPC.png`), using Discord's documented external-image URL support. This changes only `assets.large_image`, not the app/installer icons or the IPA. This is a custom integration, not Epic's original integration or an endorsement. Discord's newer detectable-game identity is not substituted for the RPC identity.
+
+The accessory launcher stays alive while its game process runs. It sends only the game title, `Playing` / `Loading` / `In Lobby` / `In a Match`, the game launch timestamp and the artwork key. Lobby/match transitions come from current-launch world-loading events in the local game log, read in bounded 256 KB chunks (8 MB per poll, at most 64 MB of startup history). Rotation and in-place rewrites are detected. Missing/unreadable/ambiguous logs fall back to generic `Playing`; no match statistics, mode or party size are invented. Epic account names, tokens, server addresses, raw log text and join secrets are never sent. The embedded IPA and third-party libraries are not changed by RPC.
+
+Discord must be running with activity sharing enabled. The integration does not change Discord's privacy settings or request an OAuth/account token. Discord absence or a protocol failure does not block game startup; it retries in the background. The monitor acknowledges local activity/clear responses and disconnects when the game ends. An IPC acknowledgment is not proof that a remote friend can see the card.
+
+Handshake-only diagnostics (no game launch or activity publication):
+
+```sh
+/Applications/Fortnite.app/Contents/MacOS/Fortnite --discord-rpc-check
+```
+
+To disable this integration on subsequent launches:
+
+```sh
+defaults write local.fnmacinstaller.fortnite DiscordRichPresenceEnabled -bool false
+# Restore the default:
+defaults delete local.fnmacinstaller.fortnite DiscordRichPresenceEnabled
+```
+
+`--no-discord-rpc` disables it for one launch. The implementation follows Discord's [documented IPC framing and SET_ACTIVITY command](https://docs.discord.com/developers/topics/rpc). `Tests/discord-tests.sh` uses synthetic logs and a private mock socket, never fabricated activity on a real Discord account.
 
 ## Requirements and status
 

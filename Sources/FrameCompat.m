@@ -3,6 +3,8 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
+#import "PointerCompat.h"
+#import "TitleBarCompat.h"
 
 // Catalyst can keep reporting a portrait interfaceOrientation even when its scene
 // coordinate space is landscape. Correct that getter in this process only, so the
@@ -42,6 +44,7 @@ static void displayLog(NSString *message) {
         @try{[file seekToEndOfFile];[file writeData:data];[file closeFile];}@catch(NSException *e){} }
 }
 static const void *WindowConfigured = &WindowConfigured;
+static const void *WindowTitleBarLogged = &WindowTitleBarLogged;
 
 static void requestLandscape(void) {
     Class appClass=NSClassFromString(@"UIApplication");
@@ -137,9 +140,20 @@ static void configureWindows(void) {
     for (NSWindow *window in [NSApplication sharedApplication].windows) {
         if ([window isKindOfClass:NSPanel.class] || !window.isVisible || window.contentView==nil) continue;
         if (window.contentView.bounds.size.width<300 || window.contentView.bounds.size.height<250) continue;
+        BOOL titleBar = [NSProcessInfo.processInfo.environment[@"FNMAC_SHOW_TITLEBAR"] isEqualToString:@"1"];
+        BOOL chromeChanged = FnMacConfigureTitleBar(window,titleBar);
+        if (chromeChanged || !objc_getAssociatedObject(window,WindowTitleBarLogged)) {
+            objc_setAssociatedObject(window,WindowTitleBarLogged,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            displayLog([NSString stringWithFormat:@"titlebar=%@ style=%lu closeHidden=%d miniHidden=%d zoomHidden=%d",
+                titleBar?@"on":@"off",(unsigned long)window.styleMask,
+                [window standardWindowButton:NSWindowCloseButton].hidden,
+                [window standardWindowButton:NSWindowMiniaturizeButton].hidden,
+                [window standardWindowButton:NSWindowZoomButton].hidden]);
+        }
+        if (chromeChanged) scheduleDrawableRefresh();
         // Resize increments and aspect ratios are mutually exclusive in AppKit.
         // Clear both frame/content ratio constraints without replacing the delegate.
-        // Keep the UIKit scene-owned window style and delegate unchanged.
+        // Preserve the scene delegate and all functional window style flags.
         if(!NSEqualSizes(window.resizeIncrements, NSMakeSize(1,1)) || window.aspectRatio.width>0)
             window.resizeIncrements=NSMakeSize(1,1);
         if(!NSEqualSizes(window.contentResizeIncrements, NSMakeSize(1,1)) || window.contentAspectRatio.width>0)
@@ -177,5 +191,11 @@ __attribute__((constructor)) static void loadFrameAdapter(void) {
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
             configureWindows();
         }];
+        // Keep the unverified mouse experiment opt-in, not part of this public fix.
+        if ([NSProcessInfo.processInfo.environment[@"FNMAC_EXPERIMENTAL_POINTER_LOCK"] isEqualToString:@"1"]) {
+            [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+                FnMacUpdatePointerLock();
+            }];
+        }
     });
 }

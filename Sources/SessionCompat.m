@@ -3,6 +3,7 @@
 // synchronizable, certificate/key and broad queries remain untouched.
 // Secrets stay in the user's encrypted macOS keychain, never in log/cache files.
 #import <Foundation/Foundation.h>
+#import "ProcessScope.h"
 #import <Security/Security.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <pthread.h>
@@ -16,9 +17,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint messages;
 
 static BOOL host(void) {
-    NSString *identifier = NSBundle.mainBundle.bundleIdentifier;
-    return [identifier isEqual:@"com.epicgames.FortniteGame"] ||
-           [identifier isEqual:@"local.fnmacinstaller.sessionprobe"];
+    return FnMacIsCompatibilityProcess();
 }
 static NSArray *attributeKeys(void) {
     return @[(__bridge id)kSecClass, (__bridge id)kSecAttrService,

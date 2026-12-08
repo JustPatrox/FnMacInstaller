@@ -1,0 +1,441 @@
+import AppKit
+import Foundation
+import Darwin
+
+// Public Fortnite RPC identity, verified against Discord's application API.
+// This local IPC integration is not an Epic/Discord endorsement. No OAuth token is used.
+enum FortnitePresence {
+    static let applicationID = "432980957394370572"
+    // Same current purple F as the installed app, published as a standard PNG.
+    // Pin the public asset revision: no download or image conversion in the game process.
+    static let artworkURL = "https://raw.githubusercontent.com/JustPatrox/FnMacInstaller/3cc923394d7d33fc627e838d95d4fe0fb4191bb1/Assets/FortniteRPC.png"
+    enum Phase: String { case playing = "Playing", loading = "Loading", lobby = "In Lobby", queued = "In Queue", joining = "Joining a Match", match = "In a Match" }
+    enum PassKind: String { case free, premium }
+    enum Mode: String { case battleRoyale = "Battle Royale", zeroBuild = "Zero Build", creative = "Creative", saveTheWorld = "Save the World", reload = "Reload" }
+    struct Context: Equatable {
+        var phase: Phase = .playing
+        var mode: Mode?
+        var squadCapacity: Int?
+        var partySize: Int?
+        var partyCapacity: Int?
+        var pass: PassKind?
+        var level: Int?
+        var matchStarted: Date?
+    }
+    static func activity(phase: Phase, started: Date) -> [String: Any] {
+        activity(context: Context(phase: phase), started: started)
+    }
+    static func activity(context: Context, started: Date) -> [String: Any] {
+        var details = context.mode?.rawValue ?? "Fortnite"
+        if [.battleRoyale, .zeroBuild, .reload].contains(context.mode),
+           let size = context.squadCapacity, let label = [1: "Solo", 2: "Duos", 3: "Trios", 4: "Squads"][size] {
+            details += " - " + label
+        }
+        var assets = ["large_image": context.mode == .creative ? "creative" : artworkURL,
+                      "large_text": context.mode?.rawValue ?? "Fortnite"]
+        if let pass = context.pass, context.mode != .saveTheWorld {
+            assets["small_image"] = pass == .premium ? "battlepass" : "freepass"
+            var text = pass == .premium ? "Battle Pass" : "Free Pass"
+            if let level = context.level, (1...1000).contains(level) { text += " | Level \(level)" }
+            assets["small_text"] = text
+        }
+        var result: [String: Any] = ["type": 0, "details": details, "state": context.phase.rawValue,
+             "timestamps": ["start": Int((context.phase == .match ? context.matchStarted ?? started : started).timeIntervalSince1970)],
+             "assets": assets, "instance": false]
+        if let size = context.partySize, let capacity = context.partyCapacity,
+           (1...16).contains(size), (size...16).contains(capacity) {
+            result["party"] = ["size": [size, capacity]]
+        }
+        return result
+    }
+    static func gameVersion(_ game: URL) -> String? {
+        guard let data = try? Data(contentsOf: game.appendingPathComponent("Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return info["CFBundleShortVersionString"] as? String
+    }
+    static func confirmedPass(game: URL, defaults: UserDefaults = .standard) -> PassKind? {
+        guard let version = gameVersion(game), let entry = defaults.dictionary(forKey: "DiscordBattlePassConfirmation"),
+              entry["gameVersion"] as? String == version, let date = entry["confirmedAt"] as? Date,
+              Date().timeIntervalSince(date) >= 0, Date().timeIntervalSince(date) < 30 * 86400,
+              let value = entry["kind"] as? String else { return nil }
+        return PassKind(rawValue: value)
+    }
+    static func confirmPass(_ kind: PassKind?, game: URL, defaults: UserDefaults = .standard) throws {
+        guard let kind else { defaults.removeObject(forKey: "DiscordBattlePassConfirmation"); return }
+        guard let version = gameVersion(game) else { throw DiscordRPCError.invalidFrame }
+        defaults.set(["kind": kind.rawValue, "gameVersion": version, "confirmedAt": Date()], forKey: "DiscordBattlePassConfirmation")
+    }
+
+}
+
+enum DiscordRPCError: Error { case unavailable, timeout, invalidFrame, rejected(Int) }
+
+struct DiscordFrame {
+    static let maximumPayload = 65_536
+    static func header(opcode: UInt32, length: Int) -> Data {
+        var a = opcode.littleEndian, b = UInt32(length).littleEndian
+        return withUnsafeBytes(of: &a) { Data($0) } + withUnsafeBytes(of: &b) { Data($0) }
+    }
+    static func decodeHeader(_ bytes: Data) throws -> (UInt32, Int) {
+        guard bytes.count == 8 else { throw DiscordRPCError.invalidFrame }
+        let a = bytes.prefix(4).enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << ($1.offset * 8) }
+        let b = bytes.suffix(4).enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << ($1.offset * 8) }
+        guard b <= maximumPayload else { throw DiscordRPCError.invalidFrame }
+        return (a, Int(b))
+    }
+}
+
+// All methods run on the monitor's serial utility queue, never on the game/main thread.
+final class DiscordRPC {
+    private var fd: Int32 = -1
+    deinit { disconnect() }
+    func disconnect() { if fd >= 0 { Darwin.close(fd); fd = -1 } }
+
+    static func socketPaths(environment: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+        var roots: [String] = [], paths: [String] = []
+        for key in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
+            if let value = environment[key], value.hasPrefix("/"), !roots.contains(value) { roots.append(value) }
+        }
+        if !roots.contains("/tmp") { roots.append("/tmp") }
+        for root in roots { for n in 0..<10 { paths.append(URL(fileURLWithPath: root).appendingPathComponent("discord-ipc-\(n)").path) } }
+        return Array(NSOrderedSet(array: paths)) as? [String] ?? []
+    }
+
+    private func wait(_ events: Int16, until deadline: Date) throws {
+        while Date() < deadline {
+            var p = pollfd(fd: fd, events: events, revents: 0)
+            let ms = Int32(max(1, min(200, deadline.timeIntervalSinceNow * 1000)))
+            let r = Darwin.poll(&p, 1, ms)
+            if r < 0 { if errno == EINTR { continue }; throw DiscordRPCError.unavailable }
+            if r > 0 {
+                if p.revents & events != 0 { return }
+                if p.revents & Int16(POLLERR | POLLHUP | POLLNVAL) != 0 { throw DiscordRPCError.unavailable }
+            }
+        }
+        throw DiscordRPCError.timeout
+    }
+    private func write(_ bytes: Data, until deadline: Date) throws {
+        try bytes.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                try wait(Int16(POLLOUT), until: deadline)
+                let n = Darwin.send(fd, raw.baseAddress!.advanced(by: offset), raw.count - offset, 0)
+                if n > 0 { offset += n }
+                else if n < 0 && [EINTR, EAGAIN, EWOULDBLOCK].contains(errno) { continue }
+                else { throw DiscordRPCError.unavailable }
+            }
+        }
+    }
+    private func read(_ count: Int, until deadline: Date) throws -> Data {
+        var bytes = Data(count: count)
+        try bytes.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+            var offset = 0
+            while offset < count {
+                try wait(Int16(POLLIN), until: deadline)
+                let n = Darwin.recv(fd, raw.baseAddress!.advanced(by: offset), count - offset, 0)
+                if n > 0 { offset += n }
+                else if n < 0 && [EINTR, EAGAIN, EWOULDBLOCK].contains(errno) { continue }
+                else { throw DiscordRPCError.unavailable }
+            }
+        }
+        return bytes
+    }
+    private func send(_ opcode: UInt32, _ bytes: Data, until deadline: Date) throws {
+        guard bytes.count <= DiscordFrame.maximumPayload else { throw DiscordRPCError.invalidFrame }
+        try write(DiscordFrame.header(opcode: opcode, length: bytes.count) + bytes, until: deadline)
+    }
+    private func response(until deadline: Date, matching: ([String: Any]) -> Bool) throws -> [String: Any] {
+        for _ in 0..<64 {
+            let (opcode, count) = try DiscordFrame.decodeHeader(read(8, until: deadline))
+            let bytes = try read(count, until: deadline)
+            if opcode == 3 { try send(4, bytes, until: deadline); continue }
+            if opcode == 4 { continue }
+            guard opcode == 1,
+                  let object = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
+                throw DiscordRPCError.invalidFrame
+            }
+            // READY contains account information. Deliberately discard it without logging.
+            if matching(object) { return object }
+        }
+        throw DiscordRPCError.invalidFrame
+    }
+    func connect(path: String) throws {
+        disconnect()
+        var st = stat()
+        guard lstat(path, &st) == 0, st.st_uid == getuid(), (st.st_mode & S_IFMT) == S_IFSOCK else { throw DiscordRPCError.unavailable }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8) + [0]
+        guard pathBytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { throw DiscordRPCError.unavailable }
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in raw.copyBytes(from: pathBytes) }
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw DiscordRPCError.unavailable }
+        do {
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw DiscordRPCError.unavailable }
+            var enabled: Int32 = 1
+            _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout.size(ofValue: enabled)))
+            let deadline = Date().addingTimeInterval(2)
+            let addressLength = socklen_t(address.sun_len)
+            let result = withUnsafePointer(to: &address) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, addressLength) }
+            }
+            if result != 0 {
+                guard errno == EINPROGRESS else { throw DiscordRPCError.unavailable }
+                try wait(Int16(POLLOUT), until: deadline)
+                var error: Int32 = 0, length = socklen_t(MemoryLayout<Int32>.size)
+                guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0, error == 0 else { throw DiscordRPCError.unavailable }
+            }
+            let handshake = try JSONSerialization.data(withJSONObject: ["v": 1, "client_id": FortnitePresence.applicationID])
+            try send(0, handshake, until: deadline)
+            _ = try response(until: deadline) { $0["cmd"] as? String == "DISPATCH" && $0["evt"] as? String == "READY" }
+        } catch { disconnect(); throw error }
+    }
+    func connectAvailable() throws {
+        for path in Self.socketPaths() {
+            do { try connect(path: path); return } catch { disconnect() }
+        }
+        throw DiscordRPCError.unavailable
+    }
+    func setActivity(pid: pid_t, activity: [String: Any]?) throws {
+        let nonce = UUID().uuidString
+        let payload: [String: Any] = ["cmd": "SET_ACTIVITY", "args": ["pid": Int(pid), "activity": activity as Any? ?? NSNull()], "nonce": nonce]
+        let deadline = Date().addingTimeInterval(2)
+        try send(1, JSONSerialization.data(withJSONObject: payload), until: deadline)
+        let reply = try response(until: deadline) { $0["nonce"] as? String == nonce }
+        if reply["evt"] as? String == "ERROR" {
+            throw DiscordRPCError.rejected((reply["data"] as? [String: Any])?["code"] as? Int ?? -1)
+        }
+        guard reply["cmd"] as? String == "SET_ACTIVITY" else { throw DiscordRPCError.invalidFrame }
+    }
+}
+
+// Streams bounded log chunks and emits a four-value enum; no account/party/server data.
+final class FortnitePresenceLog {
+    private(set) var context = FortnitePresence.Context()
+    var phase: FortnitePresence.Phase {
+        get { context.phase }
+        set { context.phase = newValue }
+    }
+    private let started: Date
+    private let timestamp: DateFormatter
+    private var url: URL?
+    private var offset: UInt64 = 0
+    private var identity: UInt64?
+    private var prefix = Data()
+    private var partial = Data()
+    private var nextLocationAttempt = Date.distantPast
+    private var expressions: [String: NSRegularExpression] = [:]
+    init(started: Date, logURL: URL? = nil) {
+        self.started = started
+        self.url = logURL
+        timestamp = DateFormatter()
+        timestamp.locale = Locale(identifier: "en_US_POSIX")
+        timestamp.timeZone = TimeZone(secondsFromGMT: 0)
+        timestamp.dateFormat = "yyyy.MM.dd-HH.mm.ss:SSS"
+    }
+    private func capture(_ pattern: String, _ text: String) -> String? {
+        if expressions[pattern] == nil { expressions[pattern] = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) }
+        guard let expression = expressions[pattern],
+              let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges > 1, let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
+    private func playlist(_ value: String) {
+        let key = value.lowercased()
+        let valid = ["solo": 1, "duo": 2, "duos": 2, "trio": 3, "trios": 3, "squad": 4, "squads": 4]
+        for (prefix, mode) in [("playlist_nobuildbr_", FortnitePresence.Mode.zeroBuild), ("playlist_default", .battleRoyale), ("playlist_blastberry_", .reload)] {
+            if key.hasPrefix(prefix), let size = valid[String(key.dropFirst(prefix.count))] {
+                context.mode = mode; context.squadCapacity = size; context.partyCapacity = size; return
+            }
+        }
+        if ["playlist_creative_playonly", "playlist_creative_edit", "experience_creative"].contains(key) {
+            context.mode = .creative; context.squadCapacity = nil; return
+        }
+        // Never display an unrecognized island/playlist code, nor silently retain an old mode.
+        context.mode = nil; context.squadCapacity = nil; context.partyCapacity = nil
+    }
+    func consume(_ line: String) {
+        let interesting = line.contains("LogLoad: LoadMap:") || line.contains("LogWorld: Bringing World ") ||
+            line.contains("LogFortMatchSettings:") || line.contains("LogMatchmaking:") ||
+            line.contains("LogFortPreloadManager: OnPreloadStarted Product.BR [") ||
+            (line.contains("LogFort: PLAYLIST:") && line.contains("PlaylistName is "))
+        guard interesting, line.utf8.count <= 4096,
+              line.hasPrefix("["), let close = line.firstIndex(of: "]"),
+              line.distance(from: line.startIndex, to: close) == 24,
+              let date = timestamp.date(from: String(line[line.index(after: line.startIndex)..<close])),
+              date >= started.addingTimeInterval(-1), date <= Date().addingTimeInterval(60) else { return }
+        if line.contains("LogFortMatchSettings: LogClientMatchSettings:") {
+            if let link = capture(#"link ([A-Za-z0-9_]{1,100})\b"#, line) {
+                if link.lowercased() == "experience_br" {
+                    if ![.battleRoyale, .zeroBuild].contains(context.mode) { context.mode = .battleRoyale }
+                }
+                else { playlist(link) }
+            }
+            if let value = capture(#"PlayersPerSquad=(\d+)\["#, line), let count = Int(value), (1...4).contains(count) { context.squadCapacity = count }
+            if let value = capture(#"MaxPartySize=(\d+)\["#, line), let count = Int(value), (1...16).contains(count) { context.partyCapacity = count }
+        }
+        if line.contains("LogFortPreloadManager: OnPreloadStarted Product.BR ["),
+           let value = capture(#"OnPreloadStarted Product\.BR \[([A-Za-z0-9_]{1,100})\]"#, line) { playlist(value) }
+        if line.contains("LogFort: PLAYLIST:"), let value = capture(#"PlaylistName is ([A-Za-z0-9_]{1,100})\b"#, line) { playlist(value) }
+        if line.contains("LogMatchmaking:") {
+            if line.contains("][squadfill_source]"), let value = capture(#"LinkCode \[([A-Za-z0-9_]{1,100})\]"#, line) { playlist(value) }
+            if line.contains("][init_succeeded]"), line.contains("[MemberCoordinator:"),
+               let members = capture(#"GroupMembers=\[([^\]]{1,2000})\]"#, line),
+               let regex = try? NSRegularExpression(pattern: #"\bMCP:\d+\s*\("#) {
+                let count = regex.numberOfMatches(in: members, range: NSRange(members.startIndex..., in: members))
+                if (1...16).contains(count) { context.partySize = count }
+            }
+            if line.contains("[MatchmakingClient:") && line.contains("][register]") && phase != .match { phase = .queued }
+            if line.contains("[MatchmakingClient:") && line.contains("][client_match_assigned]") && phase != .match { phase = .joining }
+        }
+        if line.contains("LogLoad: LoadMap:") { phase = .loading; context.matchStarted = nil }
+        if line.contains("LogWorld: Bringing World ") && line.contains(" up for play") {
+            if line.contains("/Game/Maps/Frontend.") { phase = .lobby; context.matchStarted = nil }
+            else if let range = line.range(of: "LogWorld: Bringing World ") {
+                let map = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                if map.hasPrefix("/"), map.contains("/Maps/"), !map.hasPrefix("/Engine/"), !map.hasPrefix("/Temp/") {
+                    if phase != .match { context.matchStarted = date }
+                    phase = .match
+                }
+            }
+        }
+    }
+    static func locate(containers: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Containers")) -> URL? {
+        let manager = FileManager.default
+        let candidates = (try? manager.contentsOfDirectory(at: containers, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])) ?? []
+        var matches: [URL] = []
+        for candidate in candidates {
+            let values = try? candidate.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values?.isDirectory == true, values?.isSymbolicLink != true,
+                  let data = try? Data(contentsOf: candidate.appendingPathComponent(".com.apple.containermanagerd.metadata.plist")), data.count < 1_048_576,
+                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  info["MCMMetadataIdentifier"] as? String == "com.epicgames.FortniteGame" else { continue }
+            let log = candidate.appendingPathComponent("Data/Documents/FortniteGame/Saved/Logs/FortniteGame.log")
+            if manager.isReadableFile(atPath: log.path) { matches.append(log) }
+        }
+        // Multiple containers are ambiguous; use generic presence rather than another copy's state.
+        return matches.count == 1 ? matches.first : nil
+    }
+    func update() -> FortnitePresence.Phase {
+        if url == nil && Date() >= nextLocationAttempt {
+            url = Self.locate(); nextLocationAttempt = Date().addingTimeInterval(30)
+        }
+        guard let url else { context = FortnitePresence.Context(); return phase }
+        var st = stat()
+        guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(), st.st_size >= 0 else {
+            self.url = nil; context = FortnitePresence.Context(); return phase
+        }
+        let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { context = FortnitePresence.Context(); return phase }
+        var opened = stat()
+        guard fstat(descriptor, &opened) == 0, opened.st_ino == st.st_ino,
+              opened.st_dev == st.st_dev, opened.st_uid == getuid(), (opened.st_mode & S_IFMT) == S_IFREG else {
+            Darwin.close(descriptor); context = FortnitePresence.Context(); return phase
+        }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+        do {
+            let inode = UInt64(opened.st_ino), size = UInt64(max(0, opened.st_size))
+            let head = try file.read(upToCount: 512) ?? Data()
+            let prefixChanged = !prefix.isEmpty && !head.starts(with: prefix)
+            if identity != inode || size < offset || prefixChanged {
+                identity = inode
+                // Startup can produce several MB between polls. Do not skip the world event
+                // by jumping to the last 256 KB. Catch up incrementally, capped at 64 MB.
+                offset = size > 67_108_864 ? size - 67_108_864 : 0
+                partial.removeAll(); context = FortnitePresence.Context()
+            }
+            prefix = head
+            try file.seek(toOffset: offset)
+            // At most 8 MB per poll, in 256 KB reads. Old-launch timestamps are discarded.
+            for _ in 0..<32 {
+                guard offset < size else { break }
+                let data = try file.read(upToCount: Int(min(262_144, size - offset))) ?? Data()
+                if data.isEmpty { break }
+                offset += UInt64(data.count)
+                partial.append(data)
+                let lines = partial.split(separator: 10, omittingEmptySubsequences: false)
+                for line in lines.dropLast() {
+                    if line.count <= 4096, let text = String(data: line, encoding: .utf8) { consume(text) }
+                }
+                partial = lines.last.map { Data($0) } ?? Data()
+                if partial.count > 4096 { partial.removeAll() }
+            }
+        } catch { context = FortnitePresence.Context(); return phase }
+        return phase
+    }
+}
+
+final class DiscordPresenceMonitor {
+    private let queue = DispatchQueue(label: "local.fnmacinstaller.discord", qos: .utility)
+    private let app: NSRunningApplication
+    private let started: Date
+    private var lock: Int32
+    private let log: FortnitePresenceLog
+    private var timer: Timer?
+    private var rpc: DiscordRPC?
+    private var previous: FortnitePresence.Context?
+    private var lastSent = Date.distantPast
+    private var nextConnect = Date.distantPast
+    private var closed = false
+    init?(app: NSRunningApplication, lockDirectory: URL) {
+        self.app = app
+        self.started = app.launchDate ?? Date()
+        self.log = FortnitePresenceLog(started: started)
+        let path = lockDirectory.appendingPathComponent("discord-\(app.processIdentifier)-\(Int(started.timeIntervalSince1970)).lock").path
+        lock = Darwin.open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { return nil }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { Darwin.close(lock); lock = -1; return nil }
+    }
+    deinit { if lock >= 0 { Darwin.close(lock) } }
+    static func performOnMain(_ action: @escaping () -> Void) {
+        if Thread.isMainThread { action() }
+        else { DispatchQueue.main.async(execute: action) }
+    }
+    func start() {
+        Self.performOnMain { [self] in begin() }
+    }
+    private func begin() {
+        precondition(Thread.isMainThread)
+        guard timer == nil else { return }
+        tick()
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
+    }
+    private func tick() {
+        if app.isTerminated {
+            timer?.invalidate(); timer = nil
+            queue.async { [self] in
+                closed = true
+                if let rpc {
+                    do { try rpc.setActivity(pid: app.processIdentifier, activity: nil); print("DISCORD_RPC_CLEARED_ACK"); fflush(stdout) }
+                    catch { print("DISCORD_RPC_DISCONNECTED"); fflush(stdout) }
+                }
+                rpc?.disconnect(); rpc = nil
+                DispatchQueue.main.async { exit(0) }
+            }
+            return
+        }
+        queue.async { [self] in
+            guard !closed else { return }
+            _ = log.update()
+            var context = log.context
+            if let game = app.bundleURL { context.pass = FortnitePresence.confirmedPass(game: game) }
+            if rpc == nil && Date() >= nextConnect {
+                let connection = DiscordRPC()
+                do { try connection.connectAvailable(); rpc = connection; previous = nil }
+                catch { nextConnect = Date().addingTimeInterval(30); return }
+            }
+            guard let rpc, previous != context || Date().timeIntervalSince(lastSent) >= 20 else { return }
+            do {
+                try rpc.setActivity(pid: app.processIdentifier, activity: FortnitePresence.activity(context: context, started: started))
+                if previous != context { print("DISCORD_RPC_ACK=" + context.phase.rawValue + " MODE=" + (context.mode?.rawValue ?? "Unknown") + " PASS=" + (context.pass?.rawValue ?? "Unknown")); fflush(stdout) }
+                previous = context; lastSent = Date()
+            } catch {
+                rpc.disconnect(); self.rpc = nil; nextConnect = Date().addingTimeInterval(30)
+                print("DISCORD_RPC_DEFERRED"); fflush(stdout)
+            }
+        }
+    }
+}
