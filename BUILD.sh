@@ -28,10 +28,11 @@ make_icon() {
 }
 make_icon Assets/fnmaclogo.png FnMacInstaller "$APP/Contents/Resources/FnMacInstaller.icns"
 make_icon Assets/Fortnite.png Fortnite "$GAME/Contents/Resources/Fortnite.icns"
+xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.1 -fobjc-arc -isysroot "$SDK" -c Sources/SessionDiscovery.m -o "$WORK/SessionDiscovery.o"
 cp Sources/Fortnite.swift "$WORK/main.swift"
 xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.1 -fobjc-arc -Wno-deprecated-declarations -isysroot "$SDK" -c Sources/SessionStore.m -o "$WORK/SessionStore.o"
-xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" -import-objc-header Sources/SessionStore.h Sources/ReleaseUpdater.swift Sources/AdapterLoader.swift Sources/DiscordRPC.swift Sources/Options.swift Sources/SessionBroker.swift "$WORK/SessionStore.o" "$WORK/main.swift" -framework Security -o "$GAME/Contents/MacOS/Fortnite"
-xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -Wno-deprecated-declarations -framework Foundation -framework Security -install_name @rpath/FnMacMemoryCompat.dylib Sources/MemoryCompat.c Sources/SessionCompat.m Sources/StoreCompat.m Sources/ProcessScope.m -o "$GAME/Contents/Resources/FnMacMemoryCompat.dylib"
+xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" -import-objc-header Sources/SessionStore.h Sources/ReleaseUpdater.swift Sources/AdapterLoader.swift Sources/DiscordRPC.swift Sources/Options.swift Sources/StartupDiagnostics.swift Sources/SessionBroker.swift "$WORK/SessionStore.o" "$WORK/SessionDiscovery.o" "$WORK/main.swift" -framework Security -o "$GAME/Contents/MacOS/Fortnite"
+xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -Wno-deprecated-declarations -framework Foundation -framework Security -install_name @rpath/FnMacMemoryCompat.dylib Sources/MemoryCompat.c Sources/SessionDiscovery.m Sources/SessionCompat.m Sources/StoreCompat.m Sources/ProcessScope.m -o "$GAME/Contents/Resources/FnMacMemoryCompat.dylib"
 xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -framework Foundation -framework AppKit -framework QuartzCore -install_name @rpath/FnMacFrameCompat.dylib Sources/FrameCompat.m Sources/PointerCompat.m Sources/TitleBarCompat.m -o "$GAME/Contents/Resources/FnMacFrameCompat.dylib"
 xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -O2 -fobjc-arc -framework Foundation -install_name @rpath/FnMacAudioCompat.dylib Sources/AudioCompat.m -o "$GAME/Contents/Resources/FnMacAudioCompat.dylib"
 for LIB in "$GAME/Contents/Resources/"*.dylib; do /usr/bin/codesign --force --sign - --timestamp=none "$LIB"; done

@@ -13,6 +13,8 @@ xcrun swiftc -O -sdk "$(xcrun --show-sdk-path)" -module-cache-path "$WORK/cache"
 "$ROOT/Tests/options-tests.sh"
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --default-destination
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --presentation-check
+"$ROOT/Tests/discovery-tests.sh"
+"$ROOT/Tests/vault-tests.sh"
 "$ROOT/Tests/session-tests.sh"
 "$ROOT/Tests/store-tests.sh"
 xcrun clang -arch arm64 -O2 -fobjc-arc -framework Foundation -framework AppKit "$ROOT/Sources/FreeResizeProbe.m" -o "$WORK/FreeResizeProbe"

@@ -8,6 +8,8 @@ int main(void){@autoreleasepool{
     NSDictionary *q=@{@"schema":@1,@"op":@"read",@"account":[@"" stringByPaddingToLength:64 withString:@"a" startingAtIndex:0]};
     NSData *request=[NSPropertyListSerialization dataWithPropertyList:q format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
     for(int i=0;i<100;i++){
+        NSMutableDictionary *other=[q mutableCopy];other[@"account"]=[NSString stringWithFormat:@"%064x",i+1];
+        request=[NSPropertyListSerialization dataWithPropertyList:other format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
         NSData *reply=FnMacSessionStoreRequest(request);
         NSDictionary *r=[NSPropertyListSerialization propertyListWithData:reply options:0 format:NULL error:NULL];
         if([r[@"status"] intValue]!=errSecUserCanceled)return 2;

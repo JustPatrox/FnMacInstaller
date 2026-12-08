@@ -5,6 +5,7 @@ import Security
 // Private, per-launch AF_UNIX endpoint inside the game's existing sandbox container.
 // Only the exact kernel-reported game PID + current UID can use this endpoint.
 final class SessionBroker {
+    static var diagnostic: (String) -> Void = { _ in }
     private let mutex = NSLock()
     private var descriptor: Int32 = -1
     private var peer: pid_t = 0
@@ -16,13 +17,19 @@ final class SessionBroker {
     static func containerHome(identifier: String) -> URL? {
         let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Containers")
         let entries = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])) ?? []
+        var readable = 0, directories = 0, errors: [String:Int] = [:]
         let matches = entries.filter { url in
-            guard let attrs = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
-                  attrs.isDirectory == true, attrs.isSymbolicLink != true,
-                  let bytes = try? Data(contentsOf: url.appendingPathComponent(".com.apple.containermanagerd.metadata.plist")), bytes.count <= 1_048_576,
-                  let plist = try? PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any] else { return false }
-            return plist["MCMMetadataIdentifier"] as? String == identifier
+            do {
+                let attrs = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard attrs.isDirectory == true, attrs.isSymbolicLink != true else { return false }
+                directories += 1
+                let bytes = try Data(contentsOf: url.appendingPathComponent(".com.apple.containermanagerd.metadata.plist"))
+                guard bytes.count <= 1_048_576, let plist = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String:Any] else { return false }
+                readable += 1
+                return plist["MCMMetadataIdentifier"] as? String == identifier
+            } catch { let e = error as NSError; errors[e.domain + ":" + String(e.code),default:0] += 1; return false }
         }
+        diagnostic("CONTAINER_SCAN entries=\(entries.count) dirs=\(directories) readable=\(readable) matches=\(matches.count) errors=\(errors)")
         return matches.count == 1 ? matches[0].appendingPathComponent("Data") : nil
     }
     init(home: URL, channel: String, peer: pid_t) throws {

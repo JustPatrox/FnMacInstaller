@@ -10,4 +10,6 @@ xcrun clang -arch arm64 -O2 -fobjc-arc -framework AppKit "$ROOT/Sources/TitleBar
 "$WORK/TitleBarProbe"
 xcrun clang -arch arm64 -O2 -fobjc-arc -framework AppKit "$ROOT/Sources/TitleBarCompat.m" "$ROOT/Tests/TitleBarStabilityProbe.m" -o "$WORK/TitleBarStabilityProbe"
 "$WORK/TitleBarStabilityProbe"
+xcrun clang -arch arm64 -O2 -fobjc-arc -framework AppKit "$ROOT/Sources/TitleBarCompat.m" "$ROOT/Tests/OverlayTitleBarProbe.m" -o "$WORK/OverlayTitleBarProbe"
+"$WORK/OverlayTitleBarProbe"
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --ui-layout-check

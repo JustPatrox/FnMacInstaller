@@ -5,6 +5,7 @@
 // No legacy keychain authorization is requested from the modified game process.
 #import <Foundation/Foundation.h>
 #import "ProcessScope.h"
+#import "SessionDiscovery.h"
 #import <Security/Security.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <pthread.h>
@@ -108,6 +109,7 @@ static BOOL transfer(int fd, void *bytes, size_t length, BOOL writing) {
     return YES;
 }
 static OSStatus broker(NSString *op, NSDictionary *q, NSData *data, NSData *expected, NSData **out) {
+    FnMacSessionPublishHome();
     const char *channel=getenv("FNMAC_SESSION_CHANNEL"),*hostPID=getenv("FNMAC_SESSION_HOST_PID");
     if(!channel || strlen(channel)!=12 || strspn(channel,"0123456789abcdef")!=12 || !hostPID)return errSecNotAvailable;
     char *end=NULL;long expectedPID=strtol(hostPID,&end,10);
@@ -298,3 +300,7 @@ HOOK(add,SecItemAdd)
 HOOK(copy,SecItemCopyMatching)
 HOOK(update,SecItemUpdate)
 HOOK(removeItem,SecItemDelete)
+
+__attribute__((constructor)) static void publishSessionHome(void) { @autoreleasepool {
+    if(host())FnMacSessionPublishHome();
+}}

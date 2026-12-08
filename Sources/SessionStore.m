@@ -4,10 +4,16 @@
 #include <pthread.h>
 #include <stdatomic.h>
 
-static const char *service = "local.fnmacinstaller.fortnite.session.v1";
-// A denied/cancelled access is not an invitation to present the same dialog again.
-// This process-local latch resets only on a deliberate new launcher session.
-static NSMutableDictionary<NSString *,NSNumber *> *denials;
+#ifndef FNMAC_SESSION_TEST_SERVICE
+#define FNMAC_SESSION_TEST_SERVICE "local.fnmacinstaller.fortnite.session.v2"
+#endif
+static const char *service = FNMAC_SESSION_TEST_SERVICE;
+static const char *vaultAccount = "encrypted-vault";
+static NSString * const vaultMemo = @"vault-v2";
+static OSStatus vaultDenial;
+
+// One authorization covers the encrypted vault, not each virtual identity.
+// Cancellation/denial is latched until the next deliberate native launch.
 @interface FnMacSessionMemo : NSObject
 @property(nonatomic,strong) NSData *data, *stamp;
 @property(nonatomic,assign) SecKeychainItemRef item;
@@ -104,27 +110,42 @@ static BOOL validEnvelope(NSData *data, NSString *account) {
     for (unsigned i=0;i<sizeof(hash);i++) [expected appendFormat:@"%02x",hash[i]];
     return [account isEqual:expected];
 }
-static OSStatus find(NSString *account, SecKeychainItemRef *item, NSData **out) {
-    FnMacSessionMemo *cached=remembered(account);
-    if(cached) {
-        if(item)*item=(SecKeychainItemRef)CFRetain(cached.item);
-        if(out)*out=cached.data;
-        return errSecSuccess;
+static BOOL validVault(id value) {
+    if(![value isKindOfClass:NSDictionary.class] || ![value[@"schema"] isEqual:@2] ||
+       ![value[@"entries"] isKindOfClass:NSDictionary.class] || [value[@"entries"] count]>32)return NO;
+    for(id account in value[@"entries"])
+        if(!validAccount(account) || !validEnvelope(value[@"entries"][account],account))return NO;
+    return YES;
+}
+static OSStatus loadVault(SecKeychainItemRef *item, NSMutableDictionary **entries) {
+    if(vaultDenial)return vaultDenial;
+    FnMacSessionMemo *cached=remembered(vaultMemo);NSData *data=cached.data;
+    SecKeychainItemRef found=cached?(SecKeychainItemRef)CFRetain(cached.item):NULL;
+    if(!data) {
+        UInt32 length=0;void *bytes=NULL;atomic_fetch_add(&readCount,1);
+        OSStatus status=SecKeychainFindGenericPassword(NULL,(UInt32)strlen(service),service,
+            (UInt32)strlen(vaultAccount),vaultAccount,&length,&bytes,&found);
+        if(status==errSecItemNotFound) { *entries=NSMutableDictionary.new;*item=NULL;return errSecSuccess; }
+        if(status!=errSecSuccess)return status;
+        if(length>8*1024*1024) { SecKeychainItemFreeContent(NULL,bytes);if(found)CFRelease(found);return errSecDecode; }
+        data=[NSData dataWithBytes:bytes length:length];SecKeychainItemFreeContent(NULL,bytes);
     }
-    UInt32 length=0;void *bytes=NULL;
-    SecKeychainItemRef found=NULL;
-    atomic_fetch_add(&readCount,1);
-    OSStatus status=SecKeychainFindGenericPassword(NULL,(UInt32)strlen(service),service,
-        (UInt32)strlen(account.UTF8String),account.UTF8String,&length,&bytes,&found);
-    if (status!=errSecSuccess) return status;
-    if(length>256*1024) { SecKeychainItemFreeContent(NULL,bytes);if(found)CFRelease(found);return errSecDecode; }
-    NSData *data=[NSData dataWithBytes:bytes length:length];
-    SecKeychainItemFreeContent(NULL,bytes);
-    if (!validEnvelope(data,account)) { if(found)CFRelease(found);return errSecDecode; }
-    remember(account,data,found);
-    if(item)*item=found;else if(found)CFRelease(found);
-    if (out) *out=data;
-    return errSecSuccess;
+    id decoded=[NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+    if(!validVault(decoded)) { if(found)CFRelease(found);return errSecDecode; }
+    remember(vaultMemo,data,found);*item=found;*entries=[decoded[@"entries"] mutableCopy];return errSecSuccess;
+}
+static OSStatus saveVault(NSMutableDictionary *entries,SecKeychainItemRef item) {
+    if(entries.count==0) { OSStatus s=item?SecKeychainItemDelete(item):errSecSuccess;forget(vaultMemo);return s; }
+    NSDictionary *vault=@{@"schema":@2,@"entries":entries};
+    if(!validVault(vault))return errSecParam;
+    NSData *data=[NSPropertyListSerialization dataWithPropertyList:vault format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    if(!data || data.length>8*1024*1024)return errSecAllocate;
+    OSStatus status;SecKeychainItemRef created=NULL;
+    if(item)status=SecKeychainItemModifyAttributesAndData(item,NULL,(UInt32)data.length,data.bytes);
+    else status=SecKeychainAddGenericPassword(NULL,(UInt32)strlen(service),service,
+        (UInt32)strlen(vaultAccount),vaultAccount,(UInt32)data.length,data.bytes,&created);
+    if(status==errSecSuccess)remember(vaultMemo,data,item?:created);else forget(vaultMemo);
+    if(created)CFRelease(created);return status;
 }
 NSData *FnMacSessionStoreRequest(NSData *request) { @autoreleasepool {
     FnMacSessionStorePrepare();
@@ -132,34 +153,27 @@ NSData *FnMacSessionStoreRequest(NSData *request) { @autoreleasepool {
     id q=request.length<=600*1024 ? [NSPropertyListSerialization propertyListWithData:request options:NSPropertyListImmutable format:NULL error:NULL] : nil;
     if ([q isKindOfClass:NSDictionary.class] && [q[@"schema"] isEqual:@1] && validAccount(q[@"account"])) {
         NSString *account=q[@"account"],*op=q[@"op"];NSData *data=q[@"data"],*expected=q[@"expected"];
-        if (!denials) denials=NSMutableDictionary.new;
-        if (denials[account]) status=denials[account].intValue;
-        else if (denials.count>=64) status=errSecUserCanceled;
-        else if ([op isEqual:@"add"] && validEnvelope(data,account)) {
-            SecKeychainItemRef item=NULL;
-            status=SecKeychainAddGenericPassword(NULL,(UInt32)strlen(service),service,
-                (UInt32)strlen(account.UTF8String),account.UTF8String,(UInt32)data.length,data.bytes,&item);
-            if(status==errSecSuccess)remember(account,data,item);
-            if(item)CFRelease(item);
-        } else if ([op isEqual:@"read"]) {
-            status=find(account,NULL,&returned);
-        } else if (([op isEqual:@"update"] || [op isEqual:@"delete"]) && [expected isKindOfClass:NSData.class] && expected.length<=256*1024) {
-            SecKeychainItemRef item=NULL;NSData *current=nil;
-            forget(account); // expected-value checks must use freshly read storage
-            status=find(account,&item,&current);
-            if (status==errSecSuccess) {
-                if (![current isEqual:expected]) status=errSecNotAvailable; // concurrent modification; never overwrite it
-                else if ([op isEqual:@"delete"]) { status=SecKeychainItemDelete(item);forget(account); }
-                else if (validEnvelope(data,account)) {
-                    status=SecKeychainItemModifyAttributesAndData(item,NULL,(UInt32)data.length,data.bytes);
-                    if(status==errSecSuccess)remember(account,data,item);else forget(account);
-                }
-                else status=errSecParam;
+        BOOL reading=[op isEqual:@"read"],adding=[op isEqual:@"add"],updating=[op isEqual:@"update"],deleting=[op isEqual:@"delete"];
+        BOOL valid=(reading || adding || updating || deleting) && (!(adding||updating) || validEnvelope(data,account)) &&
+            (!(updating||deleting) || ([expected isKindOfClass:NSData.class] && expected.length<=256*1024));
+        if(valid) {
+            // Keep fresh expected-value checks for writes, including other virtual
+            // identities. This vault belongs to the native process, not the game.
+            if(!reading)forget(vaultMemo);
+            SecKeychainItemRef item=NULL;NSMutableDictionary *entries=nil;
+            status=loadVault(&item,&entries);
+            if(status==errSecSuccess) {
+                NSData *current=entries[account];
+                if(reading) { status=current?errSecSuccess:errSecItemNotFound;returned=current; }
+                else if(adding && current)status=errSecDuplicateItem;
+                else if(!adding && !current)status=errSecItemNotFound;
+                else if(!adding && ![current isEqual:expected])status=errSecNotAvailable;
+                else if(adding && entries.count>=32)status=errSecAllocate;
+                else { if(deleting)[entries removeObjectForKey:account];else entries[account]=data;status=saveVault(entries,item); }
             }
-            if (item) CFRelease(item);
+            if(item)CFRelease(item);
+            if(status==errSecUserCanceled || status==errSecAuthFailed || status==errSecInteractionNotAllowed)vaultDenial=status;
         }
-        if (status==errSecUserCanceled || status==errSecAuthFailed || status==errSecInteractionNotAllowed)
-            denials[account]=@(status);
     }
     NSMutableDictionary *reply=[@{@"schema":@1,@"status":@(status)} mutableCopy];
     if (status==errSecSuccess && returned) reply[@"data"]=returned;

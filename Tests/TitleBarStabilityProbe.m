@@ -33,9 +33,9 @@ int main(void) { @autoreleasepool {
     BOOL stable = YES;
     for (int i=0; i<100; i++) {
         // Writes can arrive after initial setup or whenever the window becomes key.
-        window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+        window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
         window.titleVisibility = NSWindowTitleHidden;
-        window.titlebarAppearsTransparent = YES;
+        window.titlebarAppearsTransparent = NO;
         [window standardWindowButton:NSWindowCloseButton].superview.hidden = YES;
         for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)])
             [window standardWindowButton:kind.unsignedIntegerValue].hidden = YES;
@@ -43,8 +43,8 @@ int main(void) { @autoreleasepool {
     }
     check(stable, "EXTERNAL_HIDE_BLOCKED_SYNCHRONOUSLY_100_CYCLES");
     check(NSEqualRects(before, window.frame), "NO_WINDOW_FRAME_OSCILLATION");
-    check(window.titleVisibility == NSWindowTitleVisible && !window.titlebarAppearsTransparent &&
-          !(window.styleMask & NSWindowStyleMaskFullSizeContentView), "VISIBLE_CHROME_POLICY_STABLE");
+    check(window.titleVisibility == NSWindowTitleVisible && window.titlebarAppearsTransparent &&
+          (window.styleMask & NSWindowStyleMaskFullSizeContentView), "OVERLAY_CHROME_POLICY_STABLE");
     FnMacConfigureTitleBar(window, NO);
     [window standardWindowButton:NSWindowCloseButton].hidden = NO;
     check([window standardWindowButton:NSWindowCloseButton].hidden, "OFF_POLICY_STAYS_OFF");

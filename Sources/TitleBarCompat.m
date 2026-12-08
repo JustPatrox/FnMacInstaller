@@ -65,12 +65,14 @@ static char policyKey, observationContext;
     self.applying = YES;
     BOOL changed = NO;
     @try {
-    NSWindowStyleMask mask = visible ? (window.styleMask | NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable) & ~NSWindowStyleMaskFullSizeContentView
+    // Both states keep game content under the native title area. The option
+    // changes the title/buttons, never adds an opaque strip or a blur view.
+    NSWindowStyleMask mask = visible ? window.styleMask | NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView
                                     : window.styleMask | NSWindowStyleMaskFullSizeContentView;
     if (window.styleMask != mask) { window.styleMask = mask; changed = YES; }
     NSWindowTitleVisibility visibility = visible ? NSWindowTitleVisible : NSWindowTitleHidden;
     if (window.titleVisibility != visibility) { window.titleVisibility = visibility; changed = YES; }
-    if (window.titlebarAppearsTransparent != !visible) { window.titlebarAppearsTransparent = !visible; changed = YES; }
+    if (!window.titlebarAppearsTransparent) { window.titlebarAppearsTransparent = YES; changed = YES; }
     NSMutableArray<NSView *> *current = NSMutableArray.new;
     for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
         NSButton *button = [window standardWindowButton:kind.unsignedIntegerValue];

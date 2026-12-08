@@ -16,7 +16,7 @@ static OSStatus mockKeychain(SecKeychainItemRef item,SecKeychainRef *keychain){*
 static OSStatus mockStatus(SecKeychainRef keychain,SecKeychainStatus *state){*state=unlocked?kSecUnlockStateStatus:0;return errSecSuccess;}
 static OSStatus mockAttributes(SecKeychainItemRef item,SecKeychainAttributeInfo *info,SecItemClass *cls,SecKeychainAttributeList **out,UInt32 *length,void **data) {
     SecKeychainAttributeList *a=calloc(1,sizeof(*a));a->count=1;a->attr=calloc(1,sizeof(SecKeychainAttribute));
-    const char *value=info->tag[0]==kSecServiceItemAttr?"local.fnmacinstaller.fortnite.session.v1":modified;
+    const char *value=info->tag[0]==kSecServiceItemAttr?"local.fnmacinstaller.fortnite.session.v2":modified;
     a->attr[0].tag=info->tag[0];a->attr[0].length=(UInt32)strlen(value);a->attr[0].data=strdup(value);*out=a;return errSecSuccess;
 }
 static OSStatus mockFreeAttributes(SecKeychainAttributeList *a,void *data){free(a->attr[0].data);free(a->attr);free(a);return errSecSuccess;}
@@ -33,12 +33,13 @@ static NSDictionary *call(NSDictionary *q){return [NSPropertyListSerialization p
 static void check(BOOL ok,const char *name){printf("%s=%s\n",name,ok?"PASS":"FAIL");if(!ok)exit(1);}
 int main(void){@autoreleasepool{
     NSDictionary *a=@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,(__bridge id)kSecAttrService:@"synthetic.memo",(__bridge id)kSecAttrAccount:@"synthetic",(__bridge id)kSecValueData:[@"synthetic-value" dataUsingEncoding:NSUTF8StringEncoding]};
-    stored=wire(@{@"schema":@1,@"attributes":a});
+    NSData *envelope=wire(@{@"schema":@1,@"attributes":a});
     NSData *identity=wire((id)@[(__bridge id)kSecClassGenericPassword,@"synthetic.memo",@"synthetic",@""]);
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];CC_SHA256(identity.bytes,(CC_LONG)identity.length,digest);
     NSMutableString *account=NSMutableString.new;for(unsigned i=0;i<sizeof(digest);i++)[account appendFormat:@"%02x",digest[i]];
+    stored=wire(@{@"schema":@2,@"entries":@{account:envelope}});
     NSDictionary *q=@{@"schema":@1,@"op":@"read",@"account":account};
-    BOOL same=YES;for(int i=0;i<100;i++){NSDictionary *r=call(q);same=same && [r[@"status"] intValue]==0 && [r[@"data"] isEqual:stored];}
+    BOOL same=YES;for(int i=0;i<100;i++){NSDictionary *r=call(q);same=same && [r[@"status"] intValue]==0 && [r[@"data"] isEqual:envelope];}
     check(same,"AUTHORIZED_READS_RETURN_EXPECTED_VALUE");
     printf("SUCCESSFUL_DECRYPTS_FOR_100_READS=%d\n",reads);check(reads==1,"AUTHORIZED_VALUE_REUSED_IN_MEMORY");
     modified="20261207230100Z";

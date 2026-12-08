@@ -12,7 +12,7 @@ int main(void) { @autoreleasepool {
     check([window standardWindowButton:NSWindowCloseButton].hidden && [window standardWindowButton:NSWindowZoomButton].hidden && [window standardWindowButton:NSWindowMiniaturizeButton].hidden,"TRAFFIC_LIGHTS_HIDDEN");
     check(!FnMacConfigureTitleBar(window,NO),"HIDDEN_STATE_IDEMPOTENT");
     FnMacConfigureTitleBar(window,YES);
-    check(window.titleVisibility==NSWindowTitleVisible && !window.titlebarAppearsTransparent && !(window.styleMask & NSWindowStyleMaskFullSizeContentView),"TITLEBAR_RESTORED");
+    check(window.titleVisibility==NSWindowTitleVisible && window.titlebarAppearsTransparent && (window.styleMask & NSWindowStyleMaskFullSizeContentView),"TITLEBAR_RESTORED_AS_OVERLAY");
     check(![window standardWindowButton:NSWindowCloseButton].hidden && ![window standardWindowButton:NSWindowZoomButton].hidden && ![window standardWindowButton:NSWindowMiniaturizeButton].hidden,"TRAFFIC_LIGHTS_RESTORED");
     check(!FnMacConfigureTitleBar(window,YES),"VISIBLE_STATE_IDEMPOTENT");
     for(int i=0;i<10;i++){FnMacConfigureTitleBar(window,NO);FnMacConfigureTitleBar(window,YES);}

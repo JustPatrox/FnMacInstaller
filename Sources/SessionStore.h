@@ -3,3 +3,5 @@
 void FnMacSessionStorePrepare(void);
 unsigned long long FnMacSessionStoreReadCount(void);
 NSData * _Nonnull FnMacSessionStoreRequest(NSData * _Nonnull request);
+
+#import "SessionDiscovery.h"

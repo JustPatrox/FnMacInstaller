@@ -8,6 +8,7 @@ if CommandLine.arguments.contains("--discord-rpc-check") {
     do { try connection.connectAvailable(); print("DISCORD_RPC_READY: Fortnite"); exit(0) }
     catch { print("DISCORD_RPC_UNAVAILABLE"); exit(1) }
 }
+StartupDiagnostics.record("BOOTSTRAP_START")
 let checkOnly = CommandLine.arguments.contains("--check")
 func stop(_ message: String, status: Int32) -> Never {
     if !checkOnly {
@@ -58,17 +59,20 @@ var sessionBroker: SessionBroker?
 var lifetimeTimer: Timer?
 let sessionChannel = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(12))
 atexit { sessionBroker?.stop() }
+SessionBroker.diagnostic = StartupDiagnostics.record
 var opened = false
 @Sendable func startSessionBroker(_ app: NSRunningApplication, attempt: Int = 0) {
-    guard !app.isTerminated else { return }
-    if let home = SessionBroker.containerHome(identifier: "com.epicgames.FortniteGame") {
+    guard !app.isTerminated else { StartupDiagnostics.record("BROKER_CHILD_TERMINATED"); return }
+    if let home = FnMacSessionDiscoverHome(sessionChannel, app.processIdentifier) ??
+        (attempt == 0 ? SessionBroker.containerHome(identifier: "com.epicgames.FortniteGame") : nil) {
         do {
             sessionBroker = try SessionBroker(home: home, channel: sessionChannel, peer: app.processIdentifier)
             print("SESSION_BRIDGE=NATIVE_PID_CHECKED")
-        } catch { print("SESSION_BRIDGE=UNAVAILABLE") }
-    } else if attempt < 40 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { startSessionBroker(app, attempt: attempt + 1) }
-    } else { print("SESSION_BRIDGE=CONTAINER_NOT_FOUND") }
+            StartupDiagnostics.record("BROKER_READY")
+        } catch { print("SESSION_BRIDGE=UNAVAILABLE"); StartupDiagnostics.record("BROKER_FAILED errno=\(errno)") }
+    } else if attempt < 80 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { startSessionBroker(app, attempt: attempt + 1) }
+    } else { print("SESSION_BRIDGE=CONTAINER_NOT_FOUND"); StartupDiagnostics.record("BROKER_CONTAINER_NOT_FOUND") }
 }
 func watchGame(_ app: NSRunningApplication, startSession: Bool = true) {
     // NSWorkspace's completion may run off-main; its callback thread has no timer run loop.
@@ -96,6 +100,7 @@ let running = NSWorkspace.shared.runningApplications.filter {
 }
 if running.count == 1, let existing = running.first, existing.bundleURL?.standardizedFileURL == game {
     existing.activate(options: [])
+    StartupDiagnostics.record("REUSED_GAME_WITHOUT_NEW_BRIDGE")
     print("REUSED_PID=\(existing.processIdentifier)")
     fflush(stdout)
     watchGame(existing, startSession: false)
@@ -161,6 +166,7 @@ if CommandLine.arguments.contains("--session-diagnostics") {
 NSWorkspace.shared.openApplication(at: game, configuration: config) { app, error in
     if let error { stop("Could not open Fortnite: " + error.localizedDescription, status: 1) }
     guard let app else { stop("macOS did not return a running application.", status: 2) }
+    StartupDiagnostics.record("GAME_OPEN_CALLBACK")
     print("OPENED_PID=\(app.processIdentifier)")
     fflush(stdout)
     watchGame(app)

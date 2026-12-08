@@ -14,16 +14,17 @@ enum FnMacOptions {
     // Additional settings belong here; the window builds its sections/rows from this list.
     static let definitions = [Definition(key: titleBarKey, section: "Fortnite Window",
         title: "Show macOS title bar and window buttons",
-        detail: "Show the title bar with the red, yellow and green buttons. Off keeps the window clean.", defaultValue: false)]
+        detail: "Overlay the title and red, yellow and green buttons on the game. No background strip or blur. Off hides them.", defaultValue: false)]
     static func value(_ definition: Definition, in store: UserDefaults = defaults) -> Bool {
         store.object(forKey: definition.key) as? Bool ?? definition.defaultValue
     }
     static var showTitleBar: Bool { value(definitions[0]) }
     static var launchEnvironment: [String: String] { ["FNMAC_SHOW_TITLEBAR": showTitleBar ? "1" : "0"] }
     static func gameArguments(showTitleBar: Bool) -> [String] {
-        // Align the KBM IPA's existing supported borderless setting before its constructors run.
+        // Keep KBM rendering to the top edge in both states. FrameCompat controls
+        // only the native title/buttons, without reserving an opaque titlebar band.
         // NSArgumentDomain is volatile; do not overwrite the game's saved preferences.
-        ["-fnmactweak.borderlessWindowEnabled", showTitleBar ? "NO" : "YES"]
+        ["-fnmactweak.borderlessWindowEnabled", "YES"]
     }
 }
 

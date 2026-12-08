@@ -9,7 +9,7 @@ let store = UserDefaults(suiteName: suite)!
 defer { store.removePersistentDomain(forName: suite) }
 let definition = FnMacOptions.definitions.first!
 check(!FnMacOptions.value(definition, in: store), "TITLEBAR_DEFAULT_OFF")
-check(FnMacOptions.gameArguments(showTitleBar: true) == ["-fnmactweak.borderlessWindowEnabled", "NO"], "TITLEBAR_ON_DISALLOWS_KBM_BORDERLESS")
+check(FnMacOptions.gameArguments(showTitleBar: true) == ["-fnmactweak.borderlessWindowEnabled", "YES"], "TITLEBAR_ON_RENDERS_BEHIND_NATIVE_CONTROLS")
 check(FnMacOptions.gameArguments(showTitleBar: false) == ["-fnmactweak.borderlessWindowEnabled", "YES"], "TITLEBAR_OFF_ALIGNS_KBM_BORDERLESS")
 store.set(true, forKey: definition.key)
 check(FnMacOptions.value(definition, in: store), "TITLEBAR_CAN_ENABLE")

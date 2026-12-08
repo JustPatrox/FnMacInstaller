@@ -28,7 +28,11 @@ by the playback-audio fix. You supply the game IPA; no game binary is included h
 
 Session-storage compatibility uses the encrypted native macOS keychain when the
 ad-hoc Catalyst process cannot save a generic-password item with the iOS API.
-Sign in once after applying the fix; previously failed saves cannot be restored.
+Version 1.6.3 stores new sessions in one native-owned encrypted keychain vault.
+When upgrading from v1.6.2 or older, sign in to Epic once. Old v1 keychain records
+are kept untouched; no IPA reinstall or game-data redownload is required.
+Cancelled keychain authorization is latched for the entire vault until next launch.
+Normal macOS authorization can still be required after native code changes.
 Explicit logout, a locked keychain or a revoked/expired Epic session can still
 require sign-in. No plaintext credential cache is created.
 
@@ -49,3 +53,8 @@ need one reinstall with 1.5.4 to receive this loading fix. Replacement restores 
 previous app on failure and does not delete download folders or account stores.
 
 Options: Show macOS title bar and window buttons (off by default). Changes apply on the next Fortnite launch. Discord Rich Presence is included; the pass badge requires explicit user confirmation.
+
+Version 1.6.3 fixes Finder startup/session discovery when protected container
+metadata is unreadable. The game announces only its nonsecret container UUID;
+password requests still use the private UID/PID-checked local socket.
+The optional macOS title/buttons now overlay the game without a separate black strip.
