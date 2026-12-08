@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static int movieOpen(const char *,int,...);
@@ -38,30 +39,39 @@ static const char *prefixes[]={
 static _Thread_local int busy;
 static atomic_uint reports;
 
-static int movieIndex(const char *path) {
+// Classify only the three supported basenames before checking directories.
+// Unrelated asset/config misses must not format or scan all nine movie paths.
+static int movieNameIndex(const char *path) {
  if(!path)return -1;
+ const char *base=strrchr(path,'/');base=base?base+1:path;
+ for(int i=0;i<3;i++)if(!strcasecmp(base,names[i]))return i;
+ return -1;
+}
+static int movieIndex(const char *path) {
+ int index=movieNameIndex(path);if(index<0)return -1;
+ const char *base=strrchr(path,'/');base=base?base+1:path;
+ size_t directory=(size_t)(base-path);
  for(size_t p=0;p<sizeof(prefixes)/sizeof(*prefixes);p++) {
   size_t n=strlen(prefixes[p]);
-  if(strncasecmp(path,prefixes[p],n))continue;
-  for(int i=0;i<3;i++)if(!strcasecmp(path+n,names[i]))return i;
+  if(directory==n && !strncasecmp(path,prefixes[p],n))return index;
  }
- // Unreal's platform file layer also passes normalized absolute paths here.
- // Match only these complete asset tails, never a filename alone or another
- // movie. The original read still runs first and only ENOENT can retry.
  if(path[0]=='/' && !strstr(path,"/../") && !strstr(path,"/./")) {
   static const char *tails[]={
    "/fortnitegame/content/movies/brightcalm/",
    "/fortnitegame/persistentdownloaddir/installedbundles/fortnitecatchall/fortnitegame/content/movies/brightcalm/",
    "/fortnitegame/saved/bink/movies/brightcalm/"
   };
-  size_t length=strnlen(path,PATH_MAX);
-  if(length>=PATH_MAX)return -1;
-  for(size_t t=0;t<sizeof(tails)/sizeof(*tails);t++)for(int i=0;i<3;i++) {
-   char suffix[512];int n=snprintf(suffix,sizeof(suffix),"%s%s",tails[t],names[i]);
-   if(n>0 && n<sizeof(suffix) && length>=(size_t)n && !strcasecmp(path+length-n,suffix))return i;
+  for(size_t t=0;t<sizeof(tails)/sizeof(*tails);t++) {
+   size_t n=strlen(tails[t]);
+   if(directory>=n && !strncasecmp(base-n,tails[t],n))return index;
   }
  }
  return -1;
+}
+static atomic_bool movieDiagnostics;
+__attribute__((constructor)) static void configureMovieDiagnostics(void) {
+ const char *flag=getenv("FNMAC_MOVIE_DIAGNOSTICS");
+ atomic_store(&movieDiagnostics,flag && !strcmp(flag,"1"));
 }
 static int fallback(const char *path,char out[PATH_MAX],int *index) {
  int i=movieIndex(path);
@@ -80,6 +90,7 @@ static int fallback(const char *path,char out[PATH_MAX],int *index) {
  *index=i;return 1;
 }
 static void writeReport(int index,const char *operation,int ok,int error,int recognized) {
+ if(!atomic_load_explicit(&movieDiagnostics,memory_order_relaxed))return;
  int saved=errno;
  if(atomic_fetch_add(&reports,1)<64) {
   // No account identifiers, tokens, arbitrary paths or file contents.
@@ -93,7 +104,7 @@ static void writeReport(int index,const char *operation,int ok,int error,int rec
  errno=saved;
 }
 static void traceOriginal(const char *path,const char *api,int ok,int error) {
- if(!path || busy)return;
+ if(!path || busy || !atomic_load_explicit(&movieDiagnostics,memory_order_relaxed) || atomic_load_explicit(&reports,memory_order_relaxed)>=64)return;
  const char *base=strrchr(path,'/');base=base?base+1:path;
  int i=-1;for(int n=0;n<3;n++)if(!strcasecmp(base,names[n])){i=n;break;}
  if(i<0)return;
@@ -108,8 +119,9 @@ static int movieOpen(const char *path,int flags,...) {
  mode_t mode=0;
  if(flags&O_CREAT){va_list ap;va_start(ap,flags);mode=(mode_t)va_arg(ap,int);va_end(ap);}
  int fd=originalOpen(path,flags,mode),saved=errno;
- traceOriginal(path,"open-original",fd>=0,saved);
+ if(saved!=EFAULT && atomic_load_explicit(&movieDiagnostics,memory_order_relaxed))traceOriginal(path,"open-original",fd>=0,saved);
  if(fd>=0 || saved!=ENOENT || !readFlags(flags))return fd;
+ if(movieNameIndex(path)<0){errno=saved;return fd;}
  char mapped[PATH_MAX];int i;
  if(!fallback(path,mapped,&i)){errno=saved;return fd;}
  int replacement=originalOpen(mapped,flags|O_NOFOLLOW,0);
@@ -122,8 +134,9 @@ static int readMode(const char *mode) {
 }
 static FILE *movieFopen(const char *path,const char *mode) {
  FILE *f=originalFopen(path,mode);int saved=errno;
- traceOriginal(path,"fopen-original",f!=NULL,saved);
+ if(saved!=EFAULT && atomic_load_explicit(&movieDiagnostics,memory_order_relaxed))traceOriginal(path,"fopen-original",f!=NULL,saved);
  if(f || saved!=ENOENT || !readMode(mode))return f;
+ if(movieNameIndex(path)<0){errno=saved;return f;}
  char mapped[PATH_MAX];int i;
  if(!fallback(path,mapped,&i)){errno=saved;return f;}
  int fd=originalOpen(mapped,O_RDONLY|O_NOFOLLOW,0);

@@ -1,10 +1,13 @@
 #import <AppKit/AppKit.h>
 #import "../Sources/TitleBarCompat.h"
 
+// Accessory test processes may have native Minimize disabled. The title-bar
+// policy must preserve native eligibility, not force unavailable controls on.
+static NSMapTable<NSWindow *,NSArray<NSNumber *> *> *nativeEnabled;
 static BOOL usable(NSWindow *window) {
     for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
         NSButton *button = [window standardWindowButton:kind.unsignedIntegerValue];
-        if (!button || button.hiddenOrHasHiddenAncestor || !button.enabled) return NO;
+        if (!button || button.hiddenOrHasHiddenAncestor || button.enabled != [nativeEnabled objectForKey:window][kind.unsignedIntegerValue].boolValue) return NO;
     }
     return YES;
 }
@@ -17,6 +20,11 @@ static NSWindow *makeWindow(void) {
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
+    if(!nativeEnabled)nativeEnabled=[NSMapTable weakToStrongObjectsMapTable];
+    NSMutableArray<NSNumber *> *eligibility=NSMutableArray.new;
+    for(NSNumber *kind in @[@(NSWindowCloseButton),@(NSWindowMiniaturizeButton),@(NSWindowZoomButton)])
+        [eligibility addObject:@([window standardWindowButton:kind.unsignedIntegerValue].enabled)];
+    [nativeEnabled setObject:eligibility forKey:window];
     return window;
 }
 int main(void) { @autoreleasepool {

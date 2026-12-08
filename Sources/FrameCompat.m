@@ -5,6 +5,11 @@
 #import <QuartzCore/QuartzCore.h>
 #import "PointerCompat.h"
 #import "TitleBarCompat.h"
+#include <stdatomic.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <math.h>
 
 // Catalyst can keep reporting a portrait interfaceOrientation even when its scene
 // coordinate space is landscape. Correct that getter in this process only, so the
@@ -35,14 +40,42 @@ static void installOrientationAdapter(void) {
     if(!class_addMethod(cls,selector,(IMP)sceneOrientation,method_getTypeEncoding(method)))
         method_setImplementation(method,(IMP)sceneOrientation);
 }
+// Diagnostic I/O never runs on the game's main/render thread. Bound both the
+// queued work and file size, and reject links/special files before writing.
+static atomic_uint displayReports;
+static dispatch_queue_t displayQueue;
 static void displayLog(NSString *message) {
-    NSLog(@"FNDISPLAY %@",message);
-    NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FnMacDisplay.log"];
-    NSData *data=[[message stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
-    if(![[NSFileManager defaultManager] fileExistsAtPath:path]) [data writeToFile:path atomically:YES];
-    else { NSFileHandle *file=[NSFileHandle fileHandleForWritingAtPath:path];
-        @try{[file seekToEndOfFile];[file writeData:data];[file closeFile];}@catch(NSException *e){} }
+    if (atomic_fetch_add_explicit(&displayReports,1,memory_order_relaxed)>=64) return;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        displayQueue=dispatch_queue_create("local.fnmacinstaller.frame-diagnostics",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_UTILITY,0));
+    });
+    NSString *line=[message copy];
+    dispatch_async(displayQueue,^{ @autoreleasepool {
+        NSLog(@"FNDISPLAY %@",line);
+        NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FnMacDisplay.log"];
+        NSData *data=[[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+        int fd=open(path.fileSystemRepresentation,O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK,0600);
+        if(fd<0)return;
+        struct stat info;
+        if(fstat(fd,&info)!=0 || !S_ISREG(info.st_mode) || info.st_size<0 ||
+           (uint64_t)info.st_size+data.length>65536) {close(fd);return;}
+        NSFileHandle *file=[[NSFileHandle alloc]initWithFileDescriptor:fd closeOnDealloc:YES];
+        @try {[file writeData:data];} @catch(NSException *e){}
+        @try {[file closeFile];} @catch(NSException *e){}
+    }});
 }
+// Cache only successful layout requests for this particular view/layer. This
+// does not set a resolution, render scale, frame limit or graphics preference.
+@interface FnMacDrawableState:NSObject
+@property CGSize size;
+@property CGFloat scale;
+@property(nonatomic,weak)id layer;
+@end
+@implementation FnMacDrawableState
+@end
+static char DrawableStateKey;
 static const void *WindowConfigured = &WindowConfigured;
 static const void *WindowTitleBarLogged = &WindowTitleBarLogged;
 
@@ -72,40 +105,44 @@ static void requestLandscape(void) {
 // The retargeted iOS renderer does not always rebuild its drawable on a Catalyst resize.
 // Ask the game's existing forced-layout entry point to refresh the framebuffer; never
 // simulate background/foreground, hide a window, or change authentication/lifecycle state.
-static void refreshRenderView(id view, NSUInteger depth) {
+static void refreshRenderView(id view, NSUInteger depth, BOOL forceRefresh) {
     if (depth > 24) return;
-    Class renderClass = NSClassFromString(@"FIOSView");
-    SEL force = sel_registerName("forceLayoutSubviews");
-    if (renderClass && [view isKindOfClass:renderClass] && [view respondsToSelector:force]) {
-        Method method = class_getInstanceMethod([view class], force);
-        char result[16] = {0};
-        method_getReturnType(method, result, sizeof(result));
-        if (method_getNumberOfArguments(method) == 2 && result[0] == 'v') {
-            ((void(*)(id,SEL))objc_msgSend)(view,sel_registerName("setNeedsLayout"));
-            ((void(*)(id,SEL))objc_msgSend)(view,sel_registerName("layoutIfNeeded"));
-            ((void(*)(id,SEL))objc_msgSend)(view,force);
+    Class renderClass=NSClassFromString(@"FIOSView");
+    SEL force=sel_registerName("forceLayoutSubviews");
+    if(renderClass && [view isKindOfClass:renderClass] && [view respondsToSelector:force]) {
+        Method method=class_getInstanceMethod([view class],force);
+        char result[16]={0};method_getReturnType(method,result,sizeof(result));
+        if(method_getNumberOfArguments(method)==2 && result[0]=='v') {
             CGRect bounds=((CGRect(*)(id,SEL))objc_msgSend)(view,sel_registerName("bounds"));
             id layer=((id(*)(id,SEL))objc_msgSend)(view,sel_registerName("layer"));
-            CGSize drawable=CGSizeZero;
-            if([layer respondsToSelector:sel_registerName("drawableSize")])
-                drawable=((CGSize(*)(id,SEL))objc_msgSend)(layer,sel_registerName("drawableSize"));
-            displayLog([NSString stringWithFormat:@"resize queued: view %.0fx%.0f previous drawable %.0fx%.0f",bounds.size.width,bounds.size.height,drawable.width,drawable.height]);
-            __weak id weakView=view;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                id current=weakView;if(!current)return;
-                CGRect b=((CGRect(*)(id,SEL))objc_msgSend)(current,sel_registerName("bounds"));
-                id l=((id(*)(id,SEL))objc_msgSend)(current,sel_registerName("layer"));
-                if([l respondsToSelector:sel_registerName("drawableSize")]) {
-                    CGSize d=((CGSize(*)(id,SEL))objc_msgSend)(l,sel_registerName("drawableSize"));
-                    displayLog([NSString stringWithFormat:@"resize settled: view %.0fx%.0f drawable %.0fx%.0f",b.size.width,b.size.height,d.width,d.height]);
-                }
-            });
+            SEL scaleSelector=sel_registerName("contentsScale"),drawableSelector=sel_registerName("drawableSize");
+            CGFloat scale=[layer respondsToSelector:scaleSelector] ? ((CGFloat(*)(id,SEL))objc_msgSend)(layer,scaleSelector) : 1;
+            if(!isfinite(scale) || scale<=0)scale=1;
+            BOOL invalid=NO;
+            if([layer respondsToSelector:drawableSelector]) {
+                CGSize drawable=((CGSize(*)(id,SEL))objc_msgSend)(layer,drawableSelector);
+                invalid=!isfinite(drawable.width) || !isfinite(drawable.height) || drawable.width<=0 || drawable.height<=0;
+            }
+            FnMacDrawableState *previous=objc_getAssociatedObject(view,&DrawableStateKey);
+            BOOL changed=!previous || previous.layer!=layer || !CGSizeEqualToSize(previous.size,bounds.size) || previous.scale!=scale;
+            if(forceRefresh || changed || invalid) {
+                ((void(*)(id,SEL))objc_msgSend)(view,sel_registerName("setNeedsLayout"));
+                ((void(*)(id,SEL))objc_msgSend)(view,sel_registerName("layoutIfNeeded"));
+                ((void(*)(id,SEL))objc_msgSend)(view,force);
+                bounds=((CGRect(*)(id,SEL))objc_msgSend)(view,sel_registerName("bounds"));
+                FnMacDrawableState *state=FnMacDrawableState.new;
+                state.size=bounds.size;state.scale=scale;state.layer=layer;
+                objc_setAssociatedObject(view,&DrawableStateKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                CGSize drawable=CGSizeZero;
+                if([layer respondsToSelector:drawableSelector])drawable=((CGSize(*)(id,SEL))objc_msgSend)(layer,drawableSelector);
+                displayLog([NSString stringWithFormat:@"resize refreshed: view %.0fx%.0f drawable %.0fx%.0f",bounds.size.width,bounds.size.height,drawable.width,drawable.height]);
+            }
         }
     }
-    SEL children = sel_registerName("subviews");
-    if ([view respondsToSelector:children]) for(id child in ((id(*)(id,SEL))objc_msgSend)(view,children)) refreshRenderView(child,depth+1);
+    SEL children=sel_registerName("subviews");
+    if([view respondsToSelector:children])for(id child in ((id(*)(id,SEL))objc_msgSend)(view,children))refreshRenderView(child,depth+1,forceRefresh);
 }
-static void refreshSceneDrawables(void) {
+static void refreshSceneDrawables(BOOL forceRefresh) {
     installOrientationAdapter();
     Class cls = NSClassFromString(@"UIApplication");
     if (!cls) return;
@@ -114,25 +151,30 @@ static void refreshSceneDrawables(void) {
     if(![app respondsToSelector:connected])return;
     for(id scene in ((id(*)(id,SEL))objc_msgSend)(app,connected)) {
         SEL windows=sel_registerName("windows");
-        if([scene respondsToSelector:windows])for(id window in ((id(*)(id,SEL))objc_msgSend)(scene,windows)) refreshRenderView(window,0);
+        if([scene respondsToSelector:windows])for(id window in ((id(*)(id,SEL))objc_msgSend)(scene,windows)) refreshRenderView(window,0,forceRefresh);
     }
 }
 static NSUInteger resizeGeneration = 0;
-static void scheduleDrawableRefresh(void) {
+static BOOL pendingDrawableForce;
+static void scheduleDrawableRefresh(BOOL forceRefresh) {
+    pendingDrawableForce=pendingDrawableForce || forceRefresh;
     NSUInteger generation=++resizeGeneration;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if(generation==resizeGeneration) refreshSceneDrawables();
+        if(generation==resizeGeneration) {
+            BOOL force=pendingDrawableForce;pendingDrawableForce=NO;
+            refreshSceneDrawables(force);
+        }
     });
 }
 static void configureApplicationMenu(void) {
     NSMenuItem *applicationItem=NSApp.mainMenu.itemArray.firstObject;
     if(!applicationItem)return;
-    applicationItem.title=@"Fortnite";
+    if(![applicationItem.title isEqualToString:@"Fortnite"])applicationItem.title=@"Fortnite";
     for(NSMenuItem *item in applicationItem.submenu.itemArray) {
         NSString *title=item.title;
         title=[title stringByReplacingOccurrencesOfString:@"FortniteClient-IOS-Shipping" withString:@"Fortnite"];
         if([title isEqualToString:@"Game"])title=@"Fortnite";
-        item.title=title;
+        if(![item.title isEqualToString:title])item.title=title;
     }
 }
 static void configureWindows(void) {
@@ -150,7 +192,7 @@ static void configureWindows(void) {
                 [window standardWindowButton:NSWindowMiniaturizeButton].hidden,
                 [window standardWindowButton:NSWindowZoomButton].hidden]);
         }
-        if (chromeChanged) scheduleDrawableRefresh();
+        if (chromeChanged) scheduleDrawableRefresh(NO);
         // Resize increments and aspect ratios are mutually exclusive in AppKit.
         // Clear both frame/content ratio constraints without replacing the delegate.
         // Preserve the scene delegate and all functional window style flags.
@@ -171,7 +213,7 @@ static void configureWindows(void) {
         NSLog(@"FNDISPLAY content %.0fx%.0f; scale %.2f",window.contentView.bounds.size.width,
               window.contentView.bounds.size.height,window.backingScaleFactor);
         requestLandscape();
-        scheduleDrawableRefresh();
+        scheduleDrawableRefresh(NO);
     }
 }
 __attribute__((constructor)) static void loadFrameAdapter(void) {
@@ -184,8 +226,12 @@ __attribute__((constructor)) static void loadFrameAdapter(void) {
             [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *notification) {
                     NSWindow *window=notification.object;
-                    if([window isKindOfClass:NSWindow.class] && ![window isKindOfClass:NSPanel.class] && window.isVisible)
-                        scheduleDrawableRefresh();
+                    if([window isKindOfClass:NSWindow.class] && ![window isKindOfClass:NSPanel.class] && window.isVisible) {
+                        // A real backing/fullscreen/final-live-resize transition may
+                        // require a refresh even if UIKit reports the old geometry.
+                        BOOL force=![notification.name isEqualToString:NSWindowDidResizeNotification];
+                        scheduleDrawableRefresh(force);
+                    }
                 }];
         }
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {

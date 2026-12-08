@@ -66,3 +66,7 @@ recognized. No new Epic sign-in or game-data reinstall is required for this RPC 
 Normal keychain authorization can still be requested after a native signature change.
 
 Version 1.6.5 includes the tested Continue Run movie-path compatibility fix, dynamic RPC names without an appended second playlist label, and the expanded Options window. The movie fix preserves the game executable and does not hide the waiting screen or override server readiness.
+
+Version 1.6.7 performance cleanup
+
+The window adapter skips redundant drawable rebuilds and moves bounded resize-log file writes off the main thread. The movie adapter avoids constructing unrelated movie paths for ordinary file misses, while preserving the tested Continue Run fallback. No graphics-quality or FPS cap is applied. These optimizations are not a confirmed fix for the prolonged stutters reported on some M2 Macs. Existing game downloads and session data are preserved.

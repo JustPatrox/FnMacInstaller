@@ -193,3 +193,7 @@ The RPC card displays the resolved experience title alone when available. A play
 ### Continue Run movie-path compatibility
 
 The installer now packages the tested read-only fallback for the three BrightCalm transition movies. It handles the observed virtual and normalized absolute asset paths, retries only `ENOENT` reads and preserves unrelated files, writes and other errors. Original function addresses are held outside rebindable import slots to avoid the reproduced recursion with KBM file hooks. The installed game was confirmed to continue successfully with zero Bink open errors; the installer regression tests cover file reads and hook coexistence, not a claim about every future game build. This is a filesystem compatibility adapter; it does not force server readiness or hide the waiting UI.
+
+### v1.6.7 performance cleanup
+
+The window adapter skips redundant drawable rebuilds and moves bounded resize-log file writes off the main thread. The movie adapter avoids constructing unrelated movie paths for ordinary file misses, while preserving the tested Continue Run fallback. No graphics-quality or FPS cap is applied. These optimizations are not a confirmed fix for the prolonged stutters reported on some M2 Macs. Existing game downloads and session data are preserved.
