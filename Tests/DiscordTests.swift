@@ -81,6 +81,25 @@ try manager.createDirectory(at: logURL.deletingLastPathComponent(), withIntermed
 try Data((line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play") + "\n").utf8).write(to: logURL)
 let located = FortnitePresenceLog.locate(containers: temporary.appendingPathComponent("containers"))
 require(located?.resolvingSymlinksInPath().path == logURL.resolvingSymlinksInPath().path, "UUID container discovery")
+
+// Finder cannot read protected metadata, but this launch owns a verified container.
+let finderRoot = temporary.appendingPathComponent("finder-containers/UUID")
+let finderLog = finderRoot.appendingPathComponent("Data/Documents/FortniteGame/Saved/Logs/FortniteGame.log")
+try manager.createDirectory(at:finderLog.deletingLastPathComponent(),withIntermediateDirectories:true)
+let finderLines = [line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play"),line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_NoBuildBR_Solo]")]
+try Data((finderLines.joined(separator:"\n")+"\n").utf8).write(to:finderLog)
+require(FortnitePresenceLog.locate(containers:temporary.appendingPathComponent("finder-containers")) == nil,"no readable container metadata fixture")
+let finderReader = FortnitePresenceLog(started:started,logLocator:{ finderLog })
+require(finderReader.update() == .lobby && finderReader.context.mode == .zeroBuild,"verified launch container restores mode without metadata")
+require(FortnitePresence.activity(context:finderReader.context,started:started)["details"] as? String == "Zero Build - Solo","Finder activity includes mode details")
+// A temporarily missing file must retry the same verified launch, not fall back
+// to an ambiguous container scan or retain another game's context.
+let lateLog = finderRoot.appendingPathComponent("Data/Documents/FortniteGame/Saved/Logs/Late.log")
+let lateReader = FortnitePresenceLog(started:started,logLocator:{lateLog})
+require(lateReader.update() == .playing,"missing verified log stays unknown")
+try Data((finderLines.joined(separator:"\n")+"\n").utf8).write(to:lateLog)
+Thread.sleep(forTimeInterval:1.05)
+require(lateReader.update() == .lobby && lateReader.context.mode == .zeroBuild,"late log discovery retries verified launch")
 let tail = FortnitePresenceLog(started: started, logURL: logURL)
 require(tail.update() == .lobby, "initial log tail")
 let append = try FileHandle(forWritingTo: logURL); try append.seekToEnd()
@@ -158,6 +177,15 @@ richLog.consume(line("LogFort: PLAYLIST: PlaylistName is Unknown_Personal_Island
 require(richLog.context.mode == nil && richLog.context.partyCapacity == nil, "unknown playlist never leaks island code or old mode")
 richLog.consume(line("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play"))
 require(richLog.context.matchStarted == nil, "return to lobby resets match timer")
+
+let firstPerson = FortnitePresenceLog(started: started)
+firstPerson.consume(line("LogFortMatchSettings: LogClientMatchSettings: link experience_brotherbouquet v1 PlayersPerSquad=1[LinkOptions] MaxPartySize=1[LinkOptions:Squad]"))
+require(firstPerson.context.mode == .zeroBuild,"44.00 first-person experience is Zero Build")
+firstPerson.consume(line("LogFortPreloadManager: OnPreloadStarted Product.BR [Playlist_BrotherBouquet_NoBuild_Solo]"))
+firstPerson.consume(line("LogFort: PLAYLIST: Playlist Object replicated to client PlaylistName is Playlist_BrotherBouquet_NoBuild_Solo (Client Only)"))
+require(FortnitePresence.activity(context:firstPerson.context,started:started)["details"] as? String == "Zero Build - Solo","44.00 first-person playlist retained")
+firstPerson.consume(line("LogFort: PLAYLIST: PlaylistName is Unknown_Private_NoBuild_Solo"))
+require(firstPerson.context.mode == nil,"unknown NoBuild strings are not guessed")
 let suiteName = "FnMacPresenceTests-" + UUID().uuidString
 let preferences = UserDefaults(suiteName: suiteName)!
 defer { preferences.removePersistentDomain(forName: suiteName) }

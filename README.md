@@ -172,3 +172,8 @@ Lifecycle/status-only diagnostics are bounded at `~/Library/Logs/FnMacInstaller/
 
 ### Session vault v2
 New sessions use one native-owned encrypted macOS keychain item (`local.fnmacinstaller.fortnite.session.v2`), with isolated hashed identities inside a bounded, validated vault. One cancelled authorization latches across all identities until the next launch. Legacy v1 items are neither read, deleted nor granted wider access. Switching from v1 requires one Epic sign-in; game downloads remain in the existing container. Changed ad-hoc native code can still require normal macOS authorization, but no per-identity legacy-item prompts are requested by this backend.
+
+### RPC mode recovery from Finder
+The native RPC monitor now uses the current game's per-launch container-UUID announcement, just like the session bridge. It does not need to read protected container metadata to find the log. Startup retries the same verified log location if the file is not yet present. Existing ownership/symlink checks, bounded reads, current-launch timestamp filtering and the output allowlist remain.
+
+Fortnite 44.00's explicitly observed `Playlist_BrotherBouquet_NoBuild_*` variants and `experience_brotherbouquet` are recognized as Zero Build. Generic unknown island/playlist codes are still omitted, never published as arbitrary activity text.

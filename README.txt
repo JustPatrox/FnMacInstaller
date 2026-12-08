@@ -58,3 +58,9 @@ Version 1.6.3 fixes Finder startup/session discovery when protected container
 metadata is unreadable. The game announces only its nonsecret container UUID;
 password requests still use the private UID/PID-checked local socket.
 The optional macOS title/buttons now overlay the game without a separate black strip.
+
+Version 1.6.4 restores selected-mode details in Discord Rich Presence when opening
+from Finder. The RPC reads the current game's detected container directly instead
+of protected container metadata. Current first-person Zero Build playlists are
+recognized. No new Epic sign-in or game-data reinstall is required for this RPC fix.
+Normal keychain authorization can still be requested after a native signature change.

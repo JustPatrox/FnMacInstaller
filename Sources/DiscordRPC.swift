@@ -211,7 +211,7 @@ final class DiscordRPC {
     }
 }
 
-// Streams bounded log chunks and emits a four-value enum; no account/party/server data.
+// Streams bounded chunks; retains only allow-listed mode/phase/count metadata.
 final class FortnitePresenceLog {
     private(set) var context = FortnitePresence.Context()
     var phase: FortnitePresence.Phase {
@@ -226,10 +226,14 @@ final class FortnitePresenceLog {
     private var prefix = Data()
     private var partial = Data()
     private var nextLocationAttempt = Date.distantPast
+    private let locateLog: () -> URL?
+    private let locationRetry: TimeInterval
     private var expressions: [String: NSRegularExpression] = [:]
-    init(started: Date, logURL: URL? = nil) {
+    init(started: Date, logURL: URL? = nil, logLocator: (() -> URL?)? = nil) {
         self.started = started
         self.url = logURL
+        self.locateLog = logLocator ?? { Self.locate() }
+        self.locationRetry = logLocator == nil ? 30 : 1
         timestamp = DateFormatter()
         timestamp.locale = Locale(identifier: "en_US_POSIX")
         timestamp.timeZone = TimeZone(secondsFromGMT: 0)
@@ -245,7 +249,7 @@ final class FortnitePresenceLog {
     private func playlist(_ value: String) {
         let key = value.lowercased()
         let valid = ["solo": 1, "duo": 2, "duos": 2, "trio": 3, "trios": 3, "squad": 4, "squads": 4]
-        for (prefix, mode) in [("playlist_nobuildbr_", FortnitePresence.Mode.zeroBuild), ("playlist_default", .battleRoyale), ("playlist_blastberry_", .reload)] {
+        for (prefix, mode) in [("playlist_nobuildbr_", FortnitePresence.Mode.zeroBuild), ("playlist_brotherbouquet_nobuild_", .zeroBuild), ("playlist_default", .battleRoyale), ("playlist_blastberry_", .reload)] {
             if key.hasPrefix(prefix), let size = valid[String(key.dropFirst(prefix.count))] {
                 context.mode = mode; context.squadCapacity = size; context.partyCapacity = size; return
             }
@@ -270,6 +274,10 @@ final class FortnitePresenceLog {
             if let link = capture(#"link ([A-Za-z0-9_]{1,100})\b"#, line) {
                 if link.lowercased() == "experience_br" {
                     if ![.battleRoyale, .zeroBuild].contains(context.mode) { context.mode = .battleRoyale }
+                }
+                else if link.lowercased() == "experience_brotherbouquet" {
+                    context.mode = .zeroBuild
+                    context.squadCapacity = nil; context.partyCapacity = nil
                 }
                 else { playlist(link) }
             }
@@ -320,7 +328,7 @@ final class FortnitePresenceLog {
     }
     func update() -> FortnitePresence.Phase {
         if url == nil && Date() >= nextLocationAttempt {
-            url = Self.locate(); nextLocationAttempt = Date().addingTimeInterval(30)
+            url = locateLog(); nextLocationAttempt = Date().addingTimeInterval(locationRetry)
         }
         guard let url else { context = FortnitePresence.Context(); return phase }
         var st = stat()
@@ -380,10 +388,10 @@ final class DiscordPresenceMonitor {
     private var lastSent = Date.distantPast
     private var nextConnect = Date.distantPast
     private var closed = false
-    init?(app: NSRunningApplication, lockDirectory: URL) {
+    init?(app: NSRunningApplication, lockDirectory: URL, logLocator: (() -> URL?)? = nil) {
         self.app = app
         self.started = app.launchDate ?? Date()
-        self.log = FortnitePresenceLog(started: started)
+        self.log = FortnitePresenceLog(started: started, logLocator: logLocator)
         let path = lockDirectory.appendingPathComponent("discord-\(app.processIdentifier)-\(Int(started.timeIntervalSince1970)).lock").path
         lock = Darwin.open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard lock >= 0 else { return nil }
