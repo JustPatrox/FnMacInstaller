@@ -54,20 +54,41 @@ let startupPath = startupDirectory.appendingPathComponent(String(ReleaseUpdater.
 let startupLock = Darwin.open(startupPath,O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0o600)
 if startupLock >= 0 && flock(startupLock,LOCK_EX|LOCK_NB) != 0 { print("STARTUP_ALREADY_IN_PROGRESS");exit(0) }
 var presenceMonitor: DiscordPresenceMonitor?
+var sessionBroker: SessionBroker?
+var lifetimeTimer: Timer?
+let sessionChannel = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(12))
+atexit { sessionBroker?.stop() }
 var opened = false
-func watchGame(_ app: NSRunningApplication) {
+@Sendable func startSessionBroker(_ app: NSRunningApplication, attempt: Int = 0) {
+    guard !app.isTerminated else { return }
+    if let home = SessionBroker.containerHome(identifier: "com.epicgames.FortniteGame") {
+        do {
+            sessionBroker = try SessionBroker(home: home, channel: sessionChannel, peer: app.processIdentifier)
+            print("SESSION_BRIDGE=NATIVE_PID_CHECKED")
+        } catch { print("SESSION_BRIDGE=UNAVAILABLE") }
+    } else if attempt < 40 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { startSessionBroker(app, attempt: attempt + 1) }
+    } else { print("SESSION_BRIDGE=CONTAINER_NOT_FOUND") }
+}
+func watchGame(_ app: NSRunningApplication, startSession: Bool = true) {
     // NSWorkspace's completion may run off-main; its callback thread has no timer run loop.
     if !Thread.isMainThread {
-        DispatchQueue.main.async { watchGame(app) }
+        DispatchQueue.main.async { watchGame(app, startSession: startSession) }
         return
     }
     opened = true
     if startupLock >= 0 { flock(startupLock, LOCK_UN); Darwin.close(startupLock) }
-    guard !CommandLine.arguments.contains("--no-discord-rpc"),
-          UserDefaults.standard.object(forKey: "DiscordRichPresenceEnabled") as? Bool != false else { exit(0) }
-    guard let monitor = DiscordPresenceMonitor(app: app, lockDirectory: startupDirectory) else { exit(0) }
-    presenceMonitor = monitor
-    monitor.start()
+    if startSession { startSessionBroker(app) }
+    // Session storage must keep working even when Discord is absent/disabled.
+    lifetimeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+        if app.isTerminated { sessionBroker?.stop(); exit(0) }
+    }
+    if !CommandLine.arguments.contains("--no-discord-rpc"),
+       UserDefaults.standard.object(forKey: "DiscordRichPresenceEnabled") as? Bool != false,
+       let monitor = DiscordPresenceMonitor(app: app, lockDirectory: startupDirectory) {
+        presenceMonitor = monitor
+        monitor.start()
+    }
 }
 let running = NSWorkspace.shared.runningApplications.filter {
     !$0.isTerminated && ($0.bundleURL?.standardizedFileURL == game ||
@@ -77,7 +98,7 @@ if running.count == 1, let existing = running.first, existing.bundleURL?.standar
     existing.activate(options: [])
     print("REUSED_PID=\(existing.processIdentifier)")
     fflush(stdout)
-    watchGame(existing)
+    watchGame(existing, startSession: false)
     RunLoop.main.run()
     exit(0)
 }
@@ -88,6 +109,15 @@ if !CommandLine.arguments.contains("--skip-updates") {
             let (data, payload) = try ReleaseUpdater.payload(update,installer:false)
             try ReleaseUpdater.applyCompatibility(data,expected:payload,manifest:update.manifest,to:Bundle.main.bundleURL)
             print("COMPATIBILITY_UPDATED=" + update.manifest.version)
+            // Do not ask the keychain to authorize an old executable whose bundle
+            // has just been replaced. Execute the freshly verified bootstrap first.
+            guard let executable = Bundle.main.executableURL else { stop("Restart Fortnite to finish the update.", status:75) }
+            let strings = [executable.path] + Array(CommandLine.arguments.dropFirst()) + ["--skip-updates"]
+            var arguments = strings.map { strdup($0) } + [nil]
+            fflush(stdout)
+            arguments.withUnsafeMutableBufferPointer { _ = execv(executable.path, $0.baseAddress!) }
+            for pointer in arguments { free(pointer) }
+            stop("The update was installed. Quit Fortnite and open it again to finish.", status:75)
         }
     } catch {
         // A network / verification / permission failure must not prevent offline startup.
@@ -119,6 +149,8 @@ if linked {
 }
 // Native preferences are passed explicitly into the sandboxed game process.
 config.environment.merge(FnMacOptions.launchEnvironment) { _, new in new }
+config.environment["FNMAC_SESSION_CHANNEL"] = sessionChannel
+config.environment["FNMAC_SESSION_HOST_PID"] = String(getpid())
 config.arguments = FnMacOptions.gameArguments(showTitleBar: FnMacOptions.showTitleBar)
 if ProcessInfo.processInfo.environment["FNMAC_EXPERIMENTAL_POINTER_LOCK"] == "1" {
     config.environment["FNMAC_EXPERIMENTAL_POINTER_LOCK"] = "1"

@@ -9,6 +9,8 @@ static int check(BOOL yes,NSString *name,OSStatus status) {
 int main(int argc,char **argv) { @autoreleasepool {
     if (argc!=3) return 64;
     NSString *action=@(argv[1]);
+    if ([action isEqual:@"home"]) { puts(NSHomeDirectory().fileSystemRepresentation); return 0; }
+    if (getenv("FNMAC_SESSION_TEST_WAIT")) getchar();
     NSString *service=[@"local.fnmacinstaller.synthetic-session." stringByAppendingString:@(argv[2])];
     NSData *v1=[@"synthetic-session-value-1" dataUsingEncoding:NSUTF8StringEncoding];
     NSData *v2=[@"synthetic-session-value-2" dataUsingEncoding:NSUTF8StringEncoding];
@@ -54,8 +56,17 @@ int main(int argc,char **argv) { @autoreleasepool {
     }
     if ([action isEqual:@"isolated"]) q[(__bridge id)kSecAttrAccessGroup]=@"synthetic-unrelated-group";
     q[(__bridge id)kSecReturnData]=@YES;q[(__bridge id)kSecMatchLimit]=(__bridge id)kSecMatchLimitOne;
+    if ([action isEqual:@"burst"]) {
+        for(int i=0;i<100;i++) {
+            CFTypeRef result=NULL;OSStatus s=SecItemCopyMatching((__bridge CFDictionaryRef)q,&result);
+            NSData *data=CFBridgingRelease(result);
+            if(s || ![data isEqual:v1])return check(NO,action,s);
+        }
+        return check(YES,action,0);
+    }
     CFTypeRef out=NULL;OSStatus s=SecItemCopyMatching((__bridge CFDictionaryRef)q,&out);
     NSData *value=CFBridgingRelease(out);
+    if ([action isEqual:@"bridge-unavailable"]) return check(s==errSecNotAvailable,action,s);
     if ([action isEqual:@"missing"] || [action isEqual:@"isolated"]) return check(s==errSecItemNotFound,action,s);
     if ([action isEqual:@"read"] || [action isEqual:@"read-updated"])
         return check(s==0 && [value isEqual:([action isEqual:@"read"]?v1:v2)],action,s);

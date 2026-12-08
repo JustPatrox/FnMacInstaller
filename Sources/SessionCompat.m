@@ -1,7 +1,8 @@
 // Local generic-password storage for the ad-hoc Catalyst game.
 // Only failed SecItem requests are adapted; native successes and protected,
 // synchronizable, certificate/key and broad queries remain untouched.
-// Secrets stay in the user's encrypted macOS keychain, never in log/cache files.
+// Requests go over a private PID-checked socket to the native bootstrap.
+// No legacy keychain authorization is requested from the modified game process.
 #import <Foundation/Foundation.h>
 #import "ProcessScope.h"
 #import <Security/Security.h>
@@ -11,8 +12,13 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <arpa/inet.h>
 
-static const char *store = "local.fnmacinstaller.fortnite.session.v1";
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint messages;
 
@@ -91,14 +97,63 @@ static NSMutableDictionary *attributes(NSDictionary *q) {
     for (id key in attributeKeys()) if (q[key]) a[key]=q[key];
     return a;
 }
-static OSStatus find(NSDictionary *q, SecKeychainItemRef *item, NSDictionary **a) {
-    NSString *account=itemAccount(q); UInt32 size=0; void *bytes=NULL;
-    OSStatus status=SecKeychainFindGenericPassword(NULL,(UInt32)strlen(store),store,
-        (UInt32)[account lengthOfBytesUsingEncoding:NSUTF8StringEncoding],account.UTF8String,
-        &size,&bytes,item);
-    if (status!=errSecSuccess) return status;
-    NSData *data=[NSData dataWithBytes:bytes length:size];
-    SecKeychainItemFreeContent(NULL,bytes);
+static BOOL transfer(int fd, void *bytes, size_t length, BOOL writing) {
+    size_t offset=0;
+    while(offset<length) {
+        ssize_t n=writing ? write(fd,(char *)bytes+offset,length-offset) : read(fd,(char *)bytes+offset,length-offset);
+        if(n<0 && errno==EINTR)continue;
+        if(n<=0)return NO;
+        offset+=(size_t)n;
+    }
+    return YES;
+}
+static OSStatus broker(NSString *op, NSDictionary *q, NSData *data, NSData *expected, NSData **out) {
+    const char *channel=getenv("FNMAC_SESSION_CHANNEL"),*hostPID=getenv("FNMAC_SESSION_HOST_PID");
+    if(!channel || strlen(channel)!=12 || strspn(channel,"0123456789abcdef")!=12 || !hostPID)return errSecNotAvailable;
+    char *end=NULL;long expectedPID=strtol(hostPID,&end,10);
+    if(!end || *end || expectedPID<=0 || expectedPID>INT_MAX)return errSecNotAvailable;
+    NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:[@".fm-" stringByAppendingString:@(channel)]];
+    struct sockaddr_un address={.sun_family=AF_UNIX,.sun_len=sizeof(struct sockaddr_un)};
+    if([path lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>=sizeof(address.sun_path))return errSecNotAvailable;
+    strlcpy(address.sun_path,path.fileSystemRepresentation,sizeof(address.sun_path));
+    int fd=socket(AF_UNIX,SOCK_STREAM,0);if(fd<0)return errSecNotAvailable;
+    fcntl(fd,F_SETFD,FD_CLOEXEC);int yes=1;
+    setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes));
+    struct timeval timeout={.tv_sec=180}; // leave time for a real user authorization
+    setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+    timeout.tv_sec=5;setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+    BOOL connected=NO;
+    for(int attempt=0;attempt<100;attempt++) {
+        if(connect(fd,(const struct sockaddr *)&address,sizeof(address))==0){connected=YES;break;}
+        if(errno!=ENOENT && errno!=ECONNREFUSED && errno!=EINTR)break;
+        usleep(50000);
+    }
+    uid_t uid=0;gid_t gid=0;pid_t peer=0;socklen_t length=sizeof(peer);
+    if(!connected || getpeereid(fd,&uid,&gid)!=0 || uid!=getuid() ||
+       getsockopt(fd,SOL_LOCAL,LOCAL_PEERPID,&peer,&length)!=0 || peer!=expectedPID) { close(fd);return errSecNotAvailable; }
+    NSMutableDictionary *message=[@{@"schema":@1,@"op":op,@"account":itemAccount(q)} mutableCopy];
+    if(data)message[@"data"]=data;if(expected)message[@"expected"]=expected;
+    NSData *request=[NSPropertyListSerialization dataWithPropertyList:message format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    if(!request || request.length>600*1024){close(fd);return errSecParam;}
+    uint32_t size=htonl((uint32_t)request.length);
+    BOOL sent=transfer(fd,&size,sizeof(size),YES) && transfer(fd,(void *)request.bytes,request.length,YES);
+    if(!sent || !transfer(fd,&size,sizeof(size),NO)){close(fd);return errSecNotAvailable;}
+    size=ntohl(size);if(!size || size>300*1024){close(fd);return errSecDecode;}
+    NSMutableData *response=[NSMutableData dataWithLength:size];
+    BOOL received=transfer(fd,response.mutableBytes,size,NO);close(fd);
+    if(!received)return errSecNotAvailable;
+    id reply=[NSPropertyListSerialization propertyListWithData:response options:NSPropertyListImmutable format:NULL error:NULL];
+    if(![reply isKindOfClass:NSDictionary.class] || ![reply[@"schema"] isEqual:@1] || ![reply[@"status"] isKindOfClass:NSNumber.class])return errSecDecode;
+    OSStatus status=[reply[@"status"] intValue];
+    if(status==errSecSuccess && out) {
+        if(![reply[@"data"] isKindOfClass:NSData.class])return errSecDecode;
+        *out=reply[@"data"];
+    }
+    return status;
+}
+static OSStatus find(NSDictionary *q, NSData **raw, NSDictionary **a) {
+    NSData *data=nil;OSStatus status=broker(@"read",q,nil,nil,&data);
+    if(status!=errSecSuccess)return status;
     NSDictionary *envelope=[NSPropertyListSerialization propertyListWithData:data
         options:NSPropertyListImmutable format:nil error:nil];
     if (![envelope isKindOfClass:NSDictionary.class] || ![envelope[@"schema"] isEqual:@1] ||
@@ -115,6 +170,7 @@ static OSStatus find(NSDictionary *q, SecKeychainItemRef *item, NSDictionary **a
         }
         if (expected && ![expected isEqual:value]) return errSecItemNotFound;
     }
+    if (raw) *raw=data;
     if (a) *a=stored;
     return errSecSuccess;
 }
@@ -140,7 +196,7 @@ static void result(NSDictionary *q, NSDictionary *a, CFTypeRef *out) {
 }
 static void record(const char *op, OSStatus status) {
     if (atomic_fetch_add(&messages,1)>=64) return;
-    char line[160];int size=snprintf(line,sizeof(line),"FNSESSION: %s status=%d backend=macOS-keychain (no credential data logged).\n",op,(int)status);
+    char line[160];int size=snprintf(line,sizeof(line),"FNSESSION: %s status=%d backend=native-launcher-keychain (no credential data logged).\n",op,(int)status);
     if (size<=0 || size>=(int)sizeof(line)) return;
     write(STDERR_FILENO,line,(size_t)size);
     // Optional, bounded diagnostics: operation/status only, never query/value data.
@@ -172,11 +228,8 @@ static OSStatus add(CFDictionaryRef query, CFTypeRef *out) {
         if (!eligible(q,original)) return original;
         NSDictionary *a=attributes(q);NSData *data=encode(a);
         if (!data) return errSecParam;
-        NSString *account=itemAccount(q);
         pthread_mutex_lock(&lock);
-        OSStatus status=SecKeychainAddGenericPassword(NULL,(UInt32)strlen(store),store,
-            (UInt32)[account lengthOfBytesUsingEncoding:NSUTF8StringEncoding],account.UTF8String,
-            (UInt32)data.length,data.bytes,NULL);
+        OSStatus status=broker(@"add",q,data,nil,NULL);
         pthread_mutex_unlock(&lock);
         if (status==errSecSuccess) result(q,a,out);
         record("ADD",status);return status;
@@ -188,11 +241,10 @@ static OSStatus copy(CFDictionaryRef query, CFTypeRef *out) {
     @autoreleasepool {
         NSDictionary *q=(__bridge NSDictionary *)query;
         if (!fallback(original,q)) return original;
-        NSDictionary *a=nil;SecKeychainItemRef item=NULL;
+        NSDictionary *a=nil;
         pthread_mutex_lock(&lock);
-        OSStatus status=find(q,&item,&a);
+        OSStatus status=find(q,NULL,&a);
         if (status==errSecSuccess) result(q,a,out);
-        if (item) CFRelease(item);
         pthread_mutex_unlock(&lock);
         record("READ",status);return status;
     }
@@ -213,15 +265,14 @@ static OSStatus update(CFDictionaryRef query, CFDictionaryRef changes) {
         for (id key in patch) if (![allowed containsObject:key]) return original;
         for (id key in primary) if (patch[key] && ![canonical(patch[key]) isEqual:canonical(q[key])]) return original;
         if (![NSPropertyListSerialization propertyList:patch isValidForFormat:NSPropertyListBinaryFormat_v1_0]) return original;
-        NSDictionary *stored=nil;SecKeychainItemRef item=NULL;
+        NSDictionary *stored=nil;NSData *raw=nil;
         pthread_mutex_lock(&lock);
-        OSStatus status=find(q,&item,&stored);
+        OSStatus status=find(q,&raw,&stored);
         if (status==errSecSuccess) {
             NSMutableDictionary *a=[stored mutableCopy];[a addEntriesFromDictionary:attributes(patch)];
             NSData *data=supported(a) ? encode(a) : nil;
-            status=data ? SecKeychainItemModifyAttributesAndData(item,NULL,(UInt32)data.length,data.bytes) : errSecParam;
+            status=data ? broker(@"update",q,data,raw,NULL) : errSecParam;
         }
-        if (item) CFRelease(item);
         pthread_mutex_unlock(&lock);
         record("UPDATE",status);return status;
     }
@@ -232,11 +283,10 @@ static OSStatus removeItem(CFDictionaryRef query) {
     @autoreleasepool {
         NSDictionary *q=(__bridge NSDictionary *)query;
         if (!fallback(original,q)) return original;
-        SecKeychainItemRef item=NULL;
+        NSData *raw=nil;
         pthread_mutex_lock(&lock);
-        OSStatus status=find(q,&item,NULL);
-        if (status==errSecSuccess) status=SecKeychainItemDelete(item);
-        if (item) CFRelease(item);
+        OSStatus status=find(q,&raw,NULL);
+        if (status==errSecSuccess) status=broker(@"delete",q,nil,raw,NULL);
         pthread_mutex_unlock(&lock);
         record("DELETE",status);return status;
     }
