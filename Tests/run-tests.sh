@@ -15,6 +15,7 @@ xcrun swiftc -O -sdk "$(xcrun --show-sdk-path)" -module-cache-path "$WORK/cache"
 "$ROOT/Tests/startup-tests.sh"
 "$ROOT/Tests/options-tests.sh"
 "$ROOT/Tests/frame-performance-tests.sh"
+"$ROOT/Tests/frame-pacing-tests.sh"
 "$ROOT/Tests/movie-tests.sh"
 "$ROOT/Tests/movie-io-performance-tests.sh"
 "$ROOT/FnMacInstaller.app/Contents/MacOS/FnMacInstaller" --default-destination

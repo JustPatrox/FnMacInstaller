@@ -70,3 +70,6 @@ Version 1.6.5 includes the tested Continue Run movie-path compatibility fix, dyn
 Version 1.6.7 performance cleanup
 
 The window adapter skips redundant drawable rebuilds and moves bounded resize-log file writes off the main thread. The movie adapter avoids constructing unrelated movie paths for ordinary file misses, while preserving the tested Continue Run fallback. No graphics-quality or FPS cap is applied. These optimizations are not a confirmed fix for the prolonged stutters reported on some M2 Macs. Existing game downloads and session data are preserved.
+
+Performance settings (1.6.8)
+Recommended frame pacing is on by default: VSync is enabled at startup and lobby rendering is capped at 60 FPS (lower existing lobby limits are preserved). The match FPS setting and graphics quality are not changed. VSync may limit presentation to the display refresh rate. Disable the option to stop enforcing these settings, then adjust them in Fortnite if desired. The original INI is backed up locally as .fnmac-pacing-v1.original. This addresses measured uneven presentation and excess frontend rendering; shader compilation, downloads and hardware limits can still cause stalls.

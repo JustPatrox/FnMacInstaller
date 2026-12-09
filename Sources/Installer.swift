@@ -372,7 +372,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 1.6.7 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 1.6.8 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -578,7 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(appMatches && tileMatches ? 0 : 2)
             }
         }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 450),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 500),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "FnMacInstaller"
         window.isReleasedWhenClosed = false
@@ -599,6 +599,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
         status.maximumNumberOfLines = 2
+
+        let vsyncDisclaimer = NSTextField(wrappingLabelWithString:
+            "It is recommended to keep VSync enabled in Fortnite. Turning it off may cause stuttering or unstable FPS.")
+        vsyncDisclaimer.font = .systemFont(ofSize: 11)
+        vsyncDisclaimer.textColor = .secondaryLabelColor
+        vsyncDisclaimer.isSelectable = true
+        vsyncDisclaimer.setAccessibilityIdentifier("installer.vsyncDisclaimer")
 
         let symbol = NSImageView()
         symbol.image = NSImage(systemSymbolName: "shippingbox.fill", accessibilityDescription: "IPA archive")?
@@ -640,8 +647,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        for v in [heading, headerIcon, subtitle, drop, actions, status, spinner, outputButton, outputLabel, updateButton] { content.addSubview(v) }
-        for v in [heading, headerIcon, subtitle, drop, actions, status, spinner, outputButton, outputLabel, updateButton, dropContents] {
+        for v in [heading, headerIcon, subtitle, drop, actions, status, spinner, outputButton, outputLabel, updateButton, vsyncDisclaimer] { content.addSubview(v) }
+        for v in [heading, headerIcon, subtitle, drop, actions, status, spinner, outputButton, outputLabel, updateButton, vsyncDisclaimer, dropContents] {
             v.translatesAutoresizingMaskIntoConstraints = false
         }
         NSLayoutConstraint.activate([
@@ -674,20 +681,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             spinner.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             spinner.trailingAnchor.constraint(equalTo: drop.trailingAnchor),
             updateButton.topAnchor.constraint(equalTo:status.bottomAnchor,constant:12),
-            updateButton.centerXAnchor.constraint(equalTo:content.centerXAnchor)
+            updateButton.centerXAnchor.constraint(equalTo:content.centerXAnchor),
+            vsyncDisclaimer.topAnchor.constraint(equalTo:updateButton.bottomAnchor,constant:16),
+            vsyncDisclaimer.leadingAnchor.constraint(equalTo:drop.leadingAnchor),
+            vsyncDisclaimer.trailingAnchor.constraint(equalTo:drop.trailingAnchor),
+            vsyncDisclaimer.bottomAnchor.constraint(lessThanOrEqualTo:content.bottomAnchor,constant:-20)
         ])
         drop.receive = { [weak self] url in self?.start(url) ?? false }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        if let pending { _ = start(pending); self.pending = nil }
+        // Validate geometry before showing/activating a window, so a CLI test
+        // cannot steal focus from a game that is currently being played.
         if CommandLine.arguments.contains("--ui-layout-check") {
             content.layoutSubtreeIfNeeded()
             let group = actions.convert(actions.bounds, to: content)
             let centered = abs(group.midX - content.bounds.midX) < 1
+            let notice = vsyncDisclaimer.convert(vsyncDisclaimer.bounds,to:content)
+            let updateFrame = updateButton.convert(updateButton.bounds,to:content)
+            let expectedHeight = vsyncDisclaimer.cell?.cellSize(forBounds:NSRect(x:0,y:0,width:notice.width,height:1000)).height ?? 0
+            let noticeFits = !vsyncDisclaimer.isHidden && notice.width > 0 && notice.height+1 >= expectedHeight &&
+                content.bounds.contains(notice) && notice.maxY <= updateFrame.minY-12
             print("INSTALL_ACTIONS_CENTERED=" + (centered ? "PASS" : "FAIL"))
             print("INSTALL_ACTIONS_COUNT=\(actions.arrangedSubviews.count)")
-            exit(centered && actions.arrangedSubviews.count == 2 ? 0 : 2)
+            print("INSTALL_VSYNC_DISCLAIMER=" + (noticeFits ? "PASS" : "FAIL"))
+            print("INSTALL_DISCLAIMER_TEXT=" + vsyncDisclaimer.stringValue)
+            exit(centered && actions.arrangedSubviews.count == 2 && noticeFits ? 0 : 2)
         }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if let pending { _ = start(pending); self.pending = nil }
         if CommandLine.arguments.contains("--preview-options") { showOptions() }
         if !CommandLine.arguments.contains("--skip-updates") {
             DispatchQueue.main.asyncAfter(deadline:.now()+2) { self.checkForUpdates(manual:false) }

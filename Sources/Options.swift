@@ -4,6 +4,7 @@ enum FnMacOptions {
     static let domain = "local.fnmacinstaller.options"
     static let titleBarKey = "ShowFortniteTitleBar"
     static let discordRPCKey = "DiscordRichPresenceEnabled"
+    static let framePacingKey = "RecommendedFramePacingEnabled"
     // Foundation rejects opening the current app's own identifier as a suite.
     // In the Fortnite launcher that identifier is also the legacy options domain.
     static func preferenceStore(named name:String,
@@ -32,7 +33,10 @@ enum FnMacOptions {
         detail: "Overlay the title and red, yellow and green buttons on the game. No background strip or blur. Off hides them.", defaultValue: true),
         Definition(key: discordRPCKey, section: "Discord",
         title: "Enable Discord Rich Presence",
-        detail: "Show your current game mode and lobby or match status in Discord while Fortnite is running.", defaultValue: true)]
+        detail: "Show your current game mode and lobby or match status in Discord while Fortnite is running.", defaultValue: true),
+        Definition(key: framePacingKey, section: "Performance",
+        title: "Use recommended frame pacing (VSync)",
+        detail: "Apply VSync at startup and cap lobby rendering at 60 FPS. Graphics and your match FPS setting stay unchanged; VSync can limit presentation to your display refresh rate. Off stops applying these settings.", defaultValue: true)]
     static func prepareDefaults(in store:UserDefaults, legacy:UserDefaults?) {
         var changed=false
         for definition in definitions where store.object(forKey:definition.key) as? Bool == nil {
@@ -59,7 +63,13 @@ enum FnMacOptions {
     static func discordRPCEnabled(arguments:[String], in store:UserDefaults = defaults) -> Bool {
         !arguments.contains("--no-discord-rpc") && value(definitions.first{$0.key == discordRPCKey}!,in:store)
     }
-    static var launchEnvironment: [String: String] { ["FNMAC_SHOW_TITLEBAR": showTitleBar ? "1" : "0"] }
+    static var launchEnvironment: [String: String] {
+        launchEnvironment(in: defaults)
+    }
+    static func launchEnvironment(in store:UserDefaults) -> [String:String] {
+        ["FNMAC_SHOW_TITLEBAR": value(definitions.first{$0.key == titleBarKey}!,in:store) ? "1" : "0",
+         "FNMAC_FRAME_PACING": value(definitions.first{$0.key == framePacingKey}!,in:store) ? "1" : "0"]
+    }
     static func gameArguments(showTitleBar: Bool) -> [String] {
         // Keep KBM rendering to the top edge in both states. FrameCompat controls
         // only the native title/buttons, without reserving an opaque titlebar band.
