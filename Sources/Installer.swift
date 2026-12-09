@@ -578,7 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(appMatches && tileMatches ? 0 : 2)
             }
         }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 500),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 450),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "FnMacInstaller"
         window.isReleasedWhenClosed = false
@@ -699,11 +699,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let expectedHeight = vsyncDisclaimer.cell?.cellSize(forBounds:NSRect(x:0,y:0,width:notice.width,height:1000)).height ?? 0
             let noticeFits = !vsyncDisclaimer.isHidden && notice.width > 0 && notice.height+1 >= expectedHeight &&
                 content.bounds.contains(notice) && notice.maxY <= updateFrame.minY-12
+            let originalSize = content.bounds.size == NSSize(width:620,height:450)
             print("INSTALL_ACTIONS_CENTERED=" + (centered ? "PASS" : "FAIL"))
             print("INSTALL_ACTIONS_COUNT=\(actions.arrangedSubviews.count)")
+            print("INSTALL_ORIGINAL_WINDOW_SIZE=" + (originalSize ? "PASS" : "FAIL"))
             print("INSTALL_VSYNC_DISCLAIMER=" + (noticeFits ? "PASS" : "FAIL"))
             print("INSTALL_DISCLAIMER_TEXT=" + vsyncDisclaimer.stringValue)
-            exit(centered && actions.arrangedSubviews.count == 2 && noticeFits ? 0 : 2)
+            exit(centered && actions.arrangedSubviews.count == 2 && originalSize && noticeFits ? 0 : 2)
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
