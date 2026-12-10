@@ -389,7 +389,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.0.4 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.0.5 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -549,7 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     var window: NSWindow!
     var busy = false
     var pending: URL?
-    let tabs = NSSegmentedControl(labels:["Download & Install", "Own IPA", "Settings"], trackingMode:.selectOne, target:nil, action:nil)
+    let tabs = NSSegmentedControl(labels:["Download & Install", "Own IPA", "Settings", "Update Assets"], trackingMode:.selectOne, target:nil, action:nil)
     let pageIcon = InstallerHeaderIcon(frame:.zero)
     let pageHeading = NSTextField(labelWithString:"Install Fortnite")
     let pageSubtitle = NSTextField(wrappingLabelWithString:"Choose a version. We’ll download it and take care of the installation.")
@@ -677,7 +677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     @objc func manualUpdateCheck() { checkForUpdates(manual:true) }
     func checkForUpdates(manual:Bool) {
-        guard !busy && !checkingUpdates && InstallerUpdatePreferences.shouldCheck(manual:manual) else{return}
+        guard !busy && !launcher.assets.blocksInstallation && !checkingUpdates && InstallerUpdatePreferences.shouldCheck(manual:manual) else{return}
         checkingUpdates=true;updateButton.isEnabled=false;updateButton.title="Checking…"
         let cached=preparedInstallerUpdate
         DispatchQueue.global(qos:.utility).async {
@@ -784,6 +784,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     }
 
     func start(_ file: URL) -> Bool {
+        guard !launcher.assets.blocksInstallation else {alert("Update Assets is running","Stop Update Assets before installing an IPA.");return false}
         guard !busy else { return false }
         if downloaded == nil {launcher.fromCatalog=false;launcher.packageName=file.deletingPathExtension().lastPathComponent.replacingOccurrences(of:"_",with:" ")}
         let replacement: InstallIdentity?

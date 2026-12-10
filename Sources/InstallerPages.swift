@@ -191,7 +191,7 @@ extension AppDelegate {
             if self.launcher.page == .install {self.downloadSelected()}
             else if self.launcher.page == .archive,let url=self.launcher.local { _=self.start(url) }
         }
-        let host=NSHostingView(rootView:LaunchShell(model:launcher,settings:settings))
+        let host=NSHostingView(rootView:LaunchShell(model:launcher,settings:settings,installationBusy:{ [weak self] in (self?.busy ?? true) || (self?.checkingUpdates ?? true) }))
         host.sizingOptions=[]
         let canvas=NSView(),rail=NSHostingView(rootView:InstallerWindowBackdrop())
         rail.sizingOptions=[]
@@ -441,7 +441,7 @@ extension AppDelegate {
         profileSelector.isEnabled = !value; profileApplyButton.isEnabled = !value && !checkingUpdates; profileLocateButton?.isEnabled = !value
     }
     @objc func downloadSelected() {
-        guard !busy,let entry=selectedEntry else{return};launcher.transferScene = .downloading;launcher.transferMessage=""
+        guard !busy,!launcher.assets.blocksInstallation,let entry=selectedEntry else{return};launcher.transferScene = .downloading;launcher.transferMessage=""
         launcher.packageName=entry.displayName;launcher.fromCatalog=true
         launcher.transferBytes=0;launcher.expectedBytes=0;launcher.bytesPerSecond=0;launcher.isPaused=false;launcher.isCancelling=false;pauseStarted=nil
         busy=true;isDownloading=true;cancelled=false;paused=false;transferStarted=Date();clearButton.isHidden=true
@@ -505,6 +505,13 @@ extension AppDelegate {
         setBusyControls(false)
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool {
+        if launcher.assets.blocksInstallation {
+            let alert=NSAlert();alert.messageText="Stop Update Assets?"
+            alert.informativeText="Downloaded temporary resources will be discarded. Previously installed resources are preserved."
+            alert.addButton(withTitle:"Keep Running");alert.addButton(withTitle:"Stop")
+            if alert.runModal() == .alertSecondButtonReturn {Task { @MainActor in self.launcher.assets.stop() }}
+            return false
+        }
         if replacementAction != nil {launcher.dismissTransfer();return true};guard busy else{catalogRequest?.cancel();return true}
         if isDownloading {
             let alert=NSAlert();alert.messageText="Cancel the download and close?"
@@ -515,6 +522,7 @@ extension AppDelegate {
         return false
     }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
+        if launcher.assets.blocksInstallation {_ = windowShouldClose(window);return .terminateCancel}
         if replacementAction != nil {launcher.dismissTransfer()};if busy { _=windowShouldClose(window);return .terminateCancel }
         catalogRequest?.cancel();downloaded?.cleanup();return .terminateNow
     }
@@ -530,14 +538,14 @@ extension AppDelegate {
         guard selectedEntry?.name.contains("KBM")==true,launcher.selection==2 else{return false}
         for size in [NSSize(width:600,height:360),NSSize(width:706,height:373)] {
             window.setContentSize(size)
-            for i in [0,1,2,0] {
+            for i in [0,1,2,3,0] {
                 launcher.navigate(i);RunLoop.main.run(until:Date(timeIntervalSinceNow:0.27));root.layoutSubtreeIfNeeded()
                 guard launcher.page.rawValue==i else{return false}
                 if size.width==706,let n=CommandLine.arguments.firstIndex(of:"--save-cover"),CommandLine.arguments.indices.contains(n+1),
                    let rep=root.bitmapImageRepForCachingDisplay(in:root.bounds) {
                     root.cacheDisplay(in:root.bounds,to:rep)
                     let base=URL(fileURLWithPath:CommandLine.arguments[n+1])
-                    do {try rep.representation(using:.png,properties:[:])?.write(to:base.deletingLastPathComponent().appendingPathComponent(["Install.png","Import.png","Settings.png"][i]))}catch{return false}
+                    do {try rep.representation(using:.png,properties:[:])?.write(to:base.deletingLastPathComponent().appendingPathComponent(["Install.png","Import.png","Settings.png","UpdateAssistant.png"][i]))}catch{return false}
                 }
             }
         }
@@ -603,7 +611,7 @@ extension AppDelegate {
         print("PASS: existing install requires explicit confirmation; cancelling returns without replacing files")
         print("PASS: title icon; click opens dedicated transfer page; install, completion and Done; simulated input, no network/install")
         print("PASS: shared full-window backdrop; 44pt build notes header toggles, left/center/right hit targets")
-        print("PASS: three peer tabs, selection, local IPA staged without installing, 600 and 706 pt windows")
+        print("PASS: four peer tabs, selection, local IPA staged without installing, 600 and 706 pt windows")
         return true
     }
     func checkInterface() -> Bool {
@@ -679,7 +687,7 @@ extension AppDelegate {
         print("SETTINGS_SUBTITLE="+(settingsText ? "PASS" : "FAIL"))
         print("SIDEBAR_SYMBOL_ASPECT="+(aspects ? "PASS" : "FAIL"))
         print("HEADER_BADGE_CIRCLE="+(round ? "PASS" : "FAIL"))
-        print("INSTALL_TABS=3")
+        print("INSTALL_TABS=4")
         print("INSTALL_RESPONSIVE_LAYOUT="+(okay ? "PASS" : "FAIL"))
         print("INSTALL_SETTINGS_EMBEDDED="+(optionsController != nil ? "PASS" : "FAIL"))
         progressContainer.isHidden=true;selectPage(0);window.setContentSize(NSSize(width:920,height:680))

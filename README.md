@@ -5,11 +5,22 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.0.4**, internal build **41**.
+Working version: **2.0.5**, internal build **42**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.0.5
+
+Version **2.0.5**, internal build **42**.
+
+- Discover the active named com.epicgames.FortniteGame container as well as UUID containers, without reading protected metadata. Manual Apply Profile also checks session libraries in same-build previews.
+- Limit the session bridge connection grace period to process startup. Later calls fail promptly if its private listener is absent, and can recover as soon as it returns. Existing credential and peer authorization checks are unchanged.
+
+- Add Update Assets for requested game-resource downloads: named/UUID container detection, explicit data-folder selection, ChunkDb and Direct Install parsing, pause/cancel, closed-game batch application with recovery, and engine verification after reopening. This does not treat ESP-CON-000 as a universal download error. Implementation based on FnMacAssistant's Update Assistant; credit/license included.
+
+The resource-download pipeline was tested with local fixtures and a mocked CDN; an actual Epic resource update has not yet been verified. The named-container and missing-listener fixes have regression coverage, but resolution of reported gameplay stutter on affected Macs remains unconfirmed.
 
 ## 2.0.4
 

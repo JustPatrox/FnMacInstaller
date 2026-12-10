@@ -12,3 +12,6 @@ cp "$ROOT/Tests/DiscoveryTests.swift" "$WORK/main.swift"
 FLAGS="";if [ "$MODE" = baseline ];then FLAGS="-D BASELINE";fi
 xcrun swiftc -O $FLAGS -module-cache-path "$WORK/cache" -import-objc-header "$ROOT/Sources/SessionStore.h" "$BROKER" "$WORK/store.o" "$WORK/discovery.o" "$WORK/main.swift" -framework Security -o "$WORK/discovery-tests"
 "$WORK/discovery-tests" "$WORK/publisher"
+
+xcrun clang -O2 -fobjc-arc -Wno-nullability-completeness -framework Foundation "$ROOT/Tests/NamedContainerDiscoveryProbe.m" -o "$WORK/named-probe"
+"$WORK/named-probe"

@@ -11,6 +11,10 @@ static BOOL channelOK(NSString *s) {
 static NSString *name(NSString *channel,pid_t pid,int word) {
     return [NSString stringWithFormat:@"local.fnmacinstaller.session.%@.%d.home.%d",channel,pid,word];
 }
+// Some macOS versions use the fixed bundle-ID directory rather than a UUID.
+// Announce only this whitelisted name, never an arbitrary filesystem path.
+static NSString * const namedContainer=@"com.epicgames.FortniteGame";
+static const uint64_t namedWord0=UINT64_C(0x464d4e414d454431), namedWord1=UINT64_C(0x464d464f52544e31);
 static uint64_t seal(uint64_t a,uint64_t b) { return a ^ (b<<1 | b>>63) ^ UINT64_C(0x464d484f4d450001); }
 void FnMacSessionPublishHome(void) { @autoreleasepool {
     static dispatch_once_t once;
@@ -20,10 +24,16 @@ void FnMacSessionPublishHome(void) { @autoreleasepool {
         NSURL *home=[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
         NSURL *container=home.URLByDeletingLastPathComponent;
         if(![home.lastPathComponent isEqual:@"Data"] || ![container.URLByDeletingLastPathComponent.lastPathComponent isEqual:@"Containers"])return;
-        NSUUID *uuid=[[NSUUID alloc] initWithUUIDString:container.lastPathComponent];
-        if(!uuid)return;
-        uuid_t bytes;[uuid getUUIDBytes:bytes];uint64_t words[3]={0};
-        memcpy(&words[0],bytes,8);memcpy(&words[1],bytes+8,8);words[2]=seal(words[0],words[1]);
+        uint64_t words[3]={0};
+        if([container.lastPathComponent isEqualToString:namedContainer]) {
+            words[0]=namedWord0;words[1]=namedWord1;
+        } else {
+            NSUUID *uuid=[[NSUUID alloc] initWithUUIDString:container.lastPathComponent];
+            if(!uuid)return;
+            uuid_t bytes;[uuid getUUIDBytes:bytes];
+            memcpy(&words[0],bytes,8);memcpy(&words[1],bytes+8,8);
+        }
+        words[2]=seal(words[0],words[1]);
         // Keep registrations alive until the client exits; the native host may
         // register after the client's constructors have already completed.
         static int tokens[3];
@@ -44,7 +54,8 @@ NSURL *FnMacSessionDiscoverHome(NSString *channel,pid_t pid) { @autoreleasepool 
     }
     if((words[0]==0 && words[1]==0) || words[2]!=seal(words[0],words[1]))return nil;
     uuid_t bytes;memcpy(bytes,&words[0],8);memcpy(bytes+8,&words[1],8);
-    NSString *uuid=[[NSUUID alloc]initWithUUIDBytes:bytes].UUIDString;
+    NSString *uuid=(words[0]==namedWord0 && words[1]==namedWord1) ? namedContainer :
+        [[NSUUID alloc]initWithUUIDBytes:bytes].UUIDString;
     NSURL *root=[NSFileManager.defaultManager.homeDirectoryForCurrentUser URLByAppendingPathComponent:@"Library/Containers" isDirectory:YES];
     NSURL *container=[root URLByAppendingPathComponent:uuid isDirectory:YES];
     NSURL *home=[container URLByAppendingPathComponent:@"Data" isDirectory:YES];

@@ -1,7 +1,7 @@
 Navigation, button and download-card design references: FnMacAssistant by Isacucho.
 https://github.com/isacucho/FnMacAssistant
 Views/ContentView.swift, Views/DownloadsView.swift, Views/DownloadRowView.swift.
-AppKit adaptation; no FnMacAssistant services or game patches copied.
+AppKit/SwiftUI adaptation. Resource request syntax and DirectFile interpretation adapted from Services/UpdateAssistantManager.swift (Update Assistant; Isacucho / Altermine). Game patches are not copied.
 
 "Commons Clause" License Condition v1.0
 
