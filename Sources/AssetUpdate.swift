@@ -103,21 +103,67 @@ enum AssetPlan {
         }
         return u
     }
-    static func locate(containers:URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Containers"))->[URL] {
-        let fm=FileManager.default
-        var found=Set<URL>()
-        let named=containers.appendingPathComponent("com.epicgames.FortniteGame/Data/Documents/FortniteGame")
-        if let root=try? gameRoot(named){found.insert(root)}
-        for c in (try? fm.contentsOfDirectory(at:containers,includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])) ?? [] {
-            guard UUID(uuidString:c.lastPathComponent) != nil,
-                  let info=try? c.resourceValues(forKeys:[.isSymbolicLinkKey]),info.isSymbolicLink != true,
-                  let data=try? Data(contentsOf:c.appendingPathComponent(".com.apple.containermanagerd.metadata.plist")),data.count<1048576,
-                  let p=try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any],
-                  p["MCMMetadataIdentifier"] as? String=="com.epicgames.FortniteGame",
-                  let root=try? gameRoot(c.appendingPathComponent("Data/Documents/FortniteGame")) else{continue}
-            found.insert(root)
+    struct Detection {
+        var verified:[URL]=[]
+        var candidates:[URL]=[]
+    }
+    private static func adapterMarker(_ root:URL)->Bool {
+        let u=root.deletingLastPathComponent().appendingPathComponent("FnMacDisplay.log")
+        let fd=Darwin.open(u.path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
+        guard fd>=0 else{return false}
+        let f=FileHandle(fileDescriptor:fd,closeOnDealloc:true);defer{try? f.close()}
+        var st=stat()
+        guard fstat(fd,&st)==0,(st.st_mode&S_IFMT)==S_IFREG,st.st_uid==getuid(),
+              st.st_size>0,let data=try? f.read(upToCount:65536),
+              let text=String(data:data,encoding:.utf8) else{return false}
+        return text.split(whereSeparator: \.isNewline).contains {
+            $0.hasPrefix("titlebar=on style=") || $0.hasPrefix("titlebar=off style=") ||
+                $0.hasPrefix("resize refreshed: view ") ||
+                $0.hasPrefix("resize: view ") || $0.hasPrefix("resize queued: view ") ||
+                $0.hasPrefix("resize settled: view ")
         }
-        return found.sorted{$0.path<$1.path}
+    }
+    static func detection(containers:URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Containers"))->Detection {
+        let fm=FileManager.default
+        var confirmed=Set<URL>(),all=Set<URL>()
+        for c in (try? fm.contentsOfDirectory(at:containers,includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])) ?? [] {
+            let named=c.lastPathComponent=="com.epicgames.FortniteGame"
+            guard named || UUID(uuidString:c.lastPathComponent) != nil,
+                  let info=try? c.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
+                  info.isDirectory==true,info.isSymbolicLink != true,
+                  let root=try? gameRoot(c.appendingPathComponent("Data/Documents/FortniteGame")) else{continue}
+            all.insert(root)
+            // Own adapter log is sufficient to identify a managed data folder;
+            // don't require privileged container-manager metadata for this case.
+            if named || adapterMarker(root) {confirmed.insert(root);continue}
+            let meta=c.appendingPathComponent(".com.apple.containermanagerd.metadata.plist")
+            let fd=Darwin.open(meta.path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
+            guard fd>=0 else{continue}
+            let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+            defer{try? file.close()}
+            var st=stat()
+            guard fstat(fd,&st)==0,(st.st_mode&S_IFMT)==S_IFREG,
+                  st.st_size>0,st.st_size<=1048576,
+                  let data=try? file.read(upToCount:1048576),
+                  let p=try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any],
+                  p["MCMMetadataIdentifier"] as? String=="com.epicgames.FortniteGame" else{continue}
+            confirmed.insert(root)
+        }
+        return Detection(verified:confirmed.sorted{$0.path<$1.path},candidates:all.sorted{$0.path<$1.path})
+    }
+    static func locate(containers:URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Containers"))->[URL] {
+        detection(containers:containers).verified
+    }
+    static func folderTitle(_ u:URL,verified:Bool,index:Int)->String {
+        var st=stat()
+        let log=u.appendingPathComponent("Saved/Logs/FortniteGame.log")
+        let name=verified ? "FnMacInstaller game data" : "Other Fortnite game data"
+        if lstat(log.path,&st)==0,(st.st_mode&S_IFMT)==S_IFREG {
+            let date=Date(timeIntervalSince1970:Double(st.st_mtimespec.tv_sec))
+            let fmt=DateFormatter();fmt.dateStyle = .short;fmt.timeStyle = .short
+            return "\(name) — last played \(fmt.string(from:date)) (\(index+1))"
+        }
+        return "\(name) (\(index+1))"
     }
     static func child(_ relative:String,in root:URL,create:Bool)throws->URL {
         _=try gameRoot(root)
@@ -184,19 +230,40 @@ enum AssetPlan {
     private static func inode(_ u:URL)->UInt64 {var s=stat();return lstat(u.path,&s)==0 ? UInt64(s.st_ino):0}
 }
 
+struct AssetLogBatch:Sendable {
+    let lines:[String]
+    let generation:UInt64
+}
 actor AssetLogReader {
     let url:URL
     private var offset:UInt64=0,identity:UInt64?
-    private var partial=Data()
+    private var partial=Data(),prefix=Data()
+    private var generation:UInt64=0
     init(_ url:URL){self.url=url}
-    func read()throws->[String] {
+    func read()throws->[String] {try readBatch().lines}
+    func readBatch()throws->AssetLogBatch {
         let fd=Darwin.open(url.path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
-        if fd<0 {if errno==ENOENT{return []};throw DownloadError("The game log cannot be opened.")}
+        if fd<0 {
+            if errno==ENOENT {
+                if identity != nil {
+                    identity=nil;offset=0;partial.removeAll();prefix.removeAll();generation &+= 1
+                }
+                return AssetLogBatch(lines:[],generation:generation)
+            }
+            throw DownloadError("The game log cannot be opened.")
+        }
         let f=FileHandle(fileDescriptor:fd,closeOnDealloc:true);defer{try? f.close()}
         var s=stat();guard fstat(fd,&s)==0,(s.st_mode&S_IFMT)==S_IFREG,s.st_uid==getuid(),s.st_size>=0 else{throw DownloadError("Invalid game log.")}
-        if let id=identity,id != UInt64(s.st_ino) || UInt64(s.st_size)<offset {
-            throw DownloadError("Fortnite restarted while Update Assets was tracking. Start again.")
+        let head=try f.read(upToCount:128) ?? Data()
+        let replaced=identity.map{$0 != UInt64(s.st_ino)} ?? false
+        let truncated=UInt64(s.st_size)<offset
+        let rewritten = !prefix.isEmpty && !head.starts(with:prefix)
+        if replaced || truncated || rewritten {
+            // Opening Fortnite may rotate or truncate its previous log. The reader
+            // follows the new file; the caller must discard its old batch/config.
+            offset=0;partial.removeAll();generation &+= 1
         }
+        prefix=head
         identity=UInt64(s.st_ino)
         try f.seek(toOffset:offset)
         var output=[String]()
@@ -211,7 +278,7 @@ actor AssetLogReader {
             partial=lines.last.map{Data($0)} ?? Data()
             if partial.count>16384{partial.removeAll()}
         }
-        return output
+        return AssetLogBatch(lines:output,generation:generation)
     }
 }
 
@@ -237,9 +304,49 @@ private final class AssetActivityFlag:@unchecked Sendable {
     private var operation:Task<Void,Never>?,transfer:IPATransfer?
     var installationBusy:()->Bool={false}
     private func note(_ text:String){log=String((log+text+"\n").suffix(16000))}
-    func detect() {
-        let choices=AssetPlan.locate();root=choices.count==1 ? choices.first:nil
-        status=root==nil ? "Choose Fortnite’s data folder. Multiple or unreadable containers need manual selection." : "Game data found."
+    private let folderStore:UserDefaults
+    private let folderKey="AssetsGameDataBookmark"
+    init(store:UserDefaults = UserDefaults(suiteName:"local.fnmacinstaller.options") ?? .standard) {
+        folderStore=store
+        if let bytes=folderStore.data(forKey:folderKey) {
+            var stale=false
+            if let u=try? URL(resolvingBookmarkData:bytes,options:[.withoutUI],relativeTo:nil,bookmarkDataIsStale:&stale),
+               let valid=try? AssetPlan.gameRoot(u) {root=valid;status="Using your selected game-data folder."}
+        }
+    }
+    private func remember(_ u:URL) {
+        root=u
+        if let bytes=try? u.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil) {
+            folderStore.set(bytes,forKey:folderKey)
+        }
+        status="Game data found."
+    }
+    func detect(prompt:Bool=true) {
+        guard !running else{return}
+        let report=AssetPlan.detection()
+        if report.verified.count==1 {remember(report.verified[0]);return}
+        let choices=report.verified.isEmpty ? report.candidates:report.verified
+        root=nil
+        guard !choices.isEmpty else{
+            status="No accessible Fortnite data folder found. Choose folder… can grant access to Data/Documents/FortniteGame."
+            if prompt {chooseData()}
+            return
+        }
+        status="Found \(choices.count) game-data folder(s). Click Detect to choose the correct installation."
+        guard prompt else{return}
+        let alert=NSAlert()
+        alert.messageText="Choose Fortnite’s game data"
+        alert.informativeText="Several installations or unavailable metadata can make automatic selection ambiguous. The matching FnMacInstaller folder is selected automatically when it can be identified. If the entries are unrecognized, cancel, open your installed Fortnite once, then Detect again. No files will be changed."
+        let picker=NSPopUpButton(frame:NSRect(x:0,y:0,width:540,height:28))
+        for (index,u) in choices.enumerated() {
+            picker.addItem(withTitle:AssetPlan.folderTitle(u,verified:report.verified.contains(u),index:index))
+            picker.lastItem?.toolTip=u.path
+        }
+        alert.accessoryView=picker
+        alert.addButton(withTitle:"Use Selected Folder");alert.addButton(withTitle:"Cancel")
+        if alert.runModal() == .alertFirstButtonReturn,choices.indices.contains(picker.indexOfSelectedItem) {
+            do {remember(try AssetPlan.gameRoot(choices[picker.indexOfSelectedItem]))}catch{status=error.localizedDescription}
+        }
     }
     func chooseApp() {
         guard !running else{return}
@@ -251,7 +358,7 @@ private final class AssetActivityFlag:@unchecked Sendable {
         let p=NSOpenPanel();p.title="Choose Data/Documents/FortniteGame";p.canChooseDirectories=true;p.canChooseFiles=false
         p.directoryURL=root?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Containers")
         if p.runModal() == .OK,let u=p.url {
-            do{root=try AssetPlan.gameRoot(u);status="Game data selected."}catch{status=error.localizedDescription}
+            do{remember(try AssetPlan.gameRoot(u))}catch{status=error.localizedDescription}
         }
     }
     private func games()->[NSRunningApplication] {
@@ -296,12 +403,19 @@ private final class AssetActivityFlag:@unchecked Sendable {
         let reader=AssetLogReader(root.appendingPathComponent("Saved/Logs/FortniteGame.log"))
         var config:String?,requests=[String:AssetRequest](),parts=[String:Set<Int>](),expected=[String:Int]()
         var last=Date(),seen=false
+        var generation:UInt64=0
         status="Waiting for download requests…"
         note("For a game mode, select it in Fortnite and click Download. Only this installation will be closed when a complete request batch is detected.")
         while true {
             try Task.checkCancellation()
-            let lines=try await reader.read()
-            for line in lines {
+            let batch=try await reader.readBatch()
+            if batch.generation != generation {
+                generation=batch.generation
+                config=nil;requests.removeAll();parts.removeAll();expected.removeAll()
+                last=Date();seen=false
+                note("Fortnite refreshed its log. Following the new log and discarding older requests.")
+            }
+            for line in batch.lines {
                 guard line.count>=25,let stamp=date.date(from:String(line.dropFirst().prefix(23))),stamp>=started.addingTimeInterval(-2) else{continue}
                 if line.contains("download config file"),let range=line.range(of:"FortniteGame/"),line.hasSuffix("Full.ini") {
                     let rel=String(line[range.upperBound...]).trimmingCharacters(in:.whitespacesAndNewlines)

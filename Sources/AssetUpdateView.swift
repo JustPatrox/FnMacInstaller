@@ -28,7 +28,21 @@ struct AssetUpdateView:View {
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(8)
                     }
                     GroupBox {
-                        DisclosureGroup("Installation & data folders",isExpanded:$showFolders) {
+                        VStack(alignment:.leading,spacing:0) {
+                            Button {
+                                withAnimation(.easeInOut(duration:0.18)){showFolders.toggle()}
+                            } label: {
+                                HStack(spacing:8) {
+                                    Image(systemName:showFolders ? "chevron.down":"chevron.right").frame(width:14)
+                                    Text("Installation & data folders").fontWeight(.semibold)
+                                    Spacer(minLength:0)
+                                }.frame(maxWidth:.infinity,minHeight:40,alignment:.leading)
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                                .accessibilityIdentifier("assets.folderDisclosure")
+                                .accessibilityLabel("Installation and data folders")
+                                .accessibilityValue(showFolders ? "Expanded":"Collapsed")
+                            if showFolders {
                             VStack(alignment:.leading,spacing:10) {
                                 HStack {
                                     Text("Fortnite application").bold();Spacer()
@@ -41,7 +55,8 @@ struct AssetUpdateView:View {
                                     Button("Choose folder…"){manager.chooseData()}.disabled(manager.running)
                                 }
                                 Text(manager.root?.path ?? "Not selected").font(.caption).textSelection(.enabled)
-                            }.padding(.top,8)
+                            }.padding(.top,8).padding(.bottom,8)
+                            }
                         }.padding(8)
                     }
                 }.padding(20)
@@ -74,7 +89,7 @@ struct AssetUpdateView:View {
             }.padding(20)
         }.onAppear{
             manager.installationBusy=busy
-            if manager.root==nil {manager.detect()}
+            if manager.root==nil {manager.detect(prompt:false)}
             showFolders=manager.root==nil
         }
     }

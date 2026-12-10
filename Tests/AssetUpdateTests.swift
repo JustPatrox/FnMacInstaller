@@ -17,6 +17,36 @@ let second=uuid.appendingPathComponent("Data/Documents/FortniteGame")
 try fm.createDirectory(at:second,withIntermediateDirectories:true)
 try PropertyListSerialization.data(fromPropertyList:["MCMMetadataIdentifier":"com.epicgames.FortniteGame"],format:.binary,options:0).write(to:uuid.appendingPathComponent(".com.apple.containermanagerd.metadata.plist"))
 check(AssetPlan.locate(containers:containers).count==2,"UUID_CONTAINER_AND_AMBIGUITY")
+let opaque=containers.appendingPathComponent(UUID().uuidString)
+let publicRoot=opaque.appendingPathComponent("Data/Documents/FortniteGame")
+try fm.createDirectory(at:publicRoot,withIntermediateDirectories:true)
+let publicMarker=publicRoot.deletingLastPathComponent().appendingPathComponent("FnMacDisplay.log")
+try Data("titlebar=on style=32783 closeHidden=0 miniHidden=0 zoomHidden=0\n".utf8).write(to:publicMarker)
+check(AssetPlan.locate(containers:containers).count==3,"PUBLIC_MARKER_WITHOUT_METADATA")
+// Older installed games wrote different diagnostic prefixes; do not ask users
+// to distinguish UUIDs just because the public marker predates current builds.
+for prefix in ["resize: view ","resize queued: view ","resize settled: view "] {
+    try Data((prefix+"1664x1040\n").utf8).write(to:publicMarker)
+    check(AssetPlan.locate(containers:containers).count==3,"HISTORICAL_DISPLAY_MARKER")
+}
+let friendly=AssetPlan.folderTitle(publicRoot,verified:true,index:0)
+check(friendly.contains("FnMacInstaller") && !friendly.contains(opaque.lastPathComponent),"CHOOSER_USES_HUMAN_LABELS")
+let unidentified=containers.appendingPathComponent(UUID().uuidString+"/Data/Documents/FortniteGame")
+try fm.createDirectory(at:unidentified,withIntermediateDirectories:true)
+let report=AssetPlan.detection(containers:containers)
+check(report.verified.count==3 && report.candidates.count==4,"UNVERIFIED_FOLDERS_REQUIRE_CHOICE")
+try fm.removeItem(at:publicMarker);try fm.createSymbolicLink(at:publicMarker,withDestinationURL:tmp.appendingPathComponent("not-a-marker"))
+check(AssetPlan.locate(containers:containers).count==2,"SYMLINK_MARKER_NOT_TRUSTED")
+let suite="AssetSelection-"+UUID().uuidString
+let store=UserDefaults(suiteName:suite)!
+defer{store.removePersistentDomain(forName:suite)}
+let bookmark=try root.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
+store.set(bookmark,forKey:"AssetsGameDataBookmark")
+MainActor.assumeIsolated {
+    let m=AssetUpdateAssistant(store:store)
+    check(m.root?.resolvingSymlinksInPath().path==root.resolvingSymlinksInPath().path,"SELECTED_FOLDER_RESTORED")
+}
+store.removeObject(forKey:"AssetsGameDataBookmark")
 func line(_ target:String="Core",_ filename:String="file.chunkdb",_ size:Int=3,_ kind:String="ChunkDb")->String {
     "LogFortInstallBundleManager: Display: InstallBundleSourceBPS: Requesting Chunk abc from CDN for Request \(target) [1/1]: \(size) https://download.epicgames.com/Cloud/\(filename) [\(kind)]"
 }

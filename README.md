@@ -5,11 +5,23 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.0.5**, internal build **42**.
+Working version: **2.0.6**, internal build **43**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.0.6
+
+Version **2.0.6**, internal build **43**.
+
+- Update Assets can detect managed game-data folders from its public display log when container metadata is unavailable, offers a chooser for ambiguous folders, and remembers an explicitly selected folder.
+
+- Update Assets follows startup log rotation/truncation and clears old requests/configuration instead of stopping. The installation/data-folder disclosure is now a full-width 40-point button.
+
+Historical FnMacInstaller display-log formats are recognized, so users do not need to identify UUIDs. Genuine ambiguity uses human-readable labels. Reader regression tests cover file replacement, truncation, disappearance/recreation, and partial-line recovery; the folder control was also opened/closed in the live native UI.
+
+This release fixes detection and startup-log handling. A complete real Epic resource-update flow and the reported gameplay stutter resolution remain pending confirmation.
 
 ## 2.0.5
 
