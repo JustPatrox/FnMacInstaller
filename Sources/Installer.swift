@@ -207,7 +207,16 @@ enum Installer {
         try fm.moveItem(at: game, to: embedded)
         // The copied game keeps its verified local signature and original bundle ID.
         // Only the new containing application is signed here; no signing of the source IPA.
-        let signed = try command("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", app.path],
+        let entitlementFile = scratch.appendingPathComponent("launcher-entitlements.plist")
+        let entitlements: [String:Bool] = [
+            "com.apple.security.app-sandbox": true,
+            "com.apple.security.network.client": true,
+            "com.apple.security.network.server": true,
+            "com.apple.security.cs.disable-library-validation": true
+        ]
+        try PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
+            .write(to: entitlementFile)
+        let signed = try command("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", "--entitlements", entitlementFile.path, app.path],
                                  log: scratch.appendingPathComponent("single-app-sign.log"))
         guard signed.status == 0 else { throw InstallError(message: "Application signing failed: " + signed.log) }
         let verified = try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path],
@@ -389,7 +398,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.0.6 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.0.7 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -444,7 +453,8 @@ enum Compatibility {
         let entitlements: [String:Bool] = [
             "com.apple.security.app-sandbox": true,
             "com.apple.security.network.client": true,
-            "com.apple.security.network.server": true
+            "com.apple.security.network.server": true,
+            "com.apple.security.cs.disable-library-validation": true
         ]
         try PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
             .write(to: entitlementFile)
@@ -457,7 +467,7 @@ enum Compatibility {
         }
         for binary in binaries { try sign(binary) }
         for bundle in bundles.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) { try sign(bundle) }
-        report.append("Local entitlements: sandbox, network.client and network.server. No restricted iOS memory entitlements are added.")
+        report.append("Local entitlements: sandbox, network.client, network.server and disable-library-validation. No restricted iOS memory entitlements are added.")
         report.append("No ARM64 instructions, gameplay controls or global macOS settings were changed.")
         report.append("Reference: https://github.com/isacucho/FnMacAssistant/blob/main/FnMacAssistant/Services/PatchManager.swift")
         report.append("This installer does not generate provisioning profiles. Audio is playback-only; microphone and voice chat are not enabled.")
