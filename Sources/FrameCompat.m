@@ -184,20 +184,47 @@ static void configureApplicationMenu(void) {
         if(![item.title isEqualToString:title])item.title=title;
     }
 }
+static BOOL titleBarVisible(NSString **source) {
+    static BOOL visible = YES;
+    static NSString *origin = @"default";
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *env = NSProcessInfo.processInfo.environment[@"FNMAC_SHOW_TITLEBAR"];
+        if ([env isEqualToString:@"1"] || [env isEqualToString:@"0"]) {
+            visible = [env isEqualToString:@"1"];
+            origin = @"env";
+            return;
+        }
+        CFPropertyListRef saved = CFPreferencesCopyAppValue(CFSTR("ShowFortniteTitleBar"), CFSTR("local.fnmacinstaller.options"));
+        if (saved && CFGetTypeID(saved) == CFBooleanGetTypeID()) {
+            visible = CFBooleanGetValue((CFBooleanRef)saved);
+            origin = @"options";
+        } else if (getenv("FNMAC_TITLEBAR_POLICY")) {
+            origin = @"policy";
+        }
+        if (saved) CFRelease(saved);
+    });
+    if (source) *source = origin;
+    return visible;
+}
 static void configureWindows(void) {
     configureApplicationMenu();
     for (NSWindow *window in [NSApplication sharedApplication].windows) {
         if ([window isKindOfClass:NSPanel.class] || !window.isVisible || window.contentView==nil) continue;
         if (window.contentView.bounds.size.width<300 || window.contentView.bounds.size.height<250) continue;
-        BOOL titleBar = [NSProcessInfo.processInfo.environment[@"FNMAC_SHOW_TITLEBAR"] isEqualToString:@"1"];
+        NSString *titleBarSource = nil;
+        BOOL titleBar = titleBarVisible(&titleBarSource);
         BOOL chromeChanged = FnMacConfigureTitleBar(window,titleBar);
         if (chromeChanged || !objc_getAssociatedObject(window,WindowTitleBarLogged)) {
             objc_setAssociatedObject(window,WindowTitleBarLogged,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            displayLog([NSString stringWithFormat:@"titlebar=%@ style=%lu closeHidden=%d miniHidden=%d zoomHidden=%d",
+            id borderless = [NSUserDefaults.standardUserDefaults objectForKey:@"fnmactweak.borderlessWindowEnabled"];
+            displayLog([NSString stringWithFormat:@"titlebar=%@ style=%lu closeHidden=%d miniHidden=%d zoomHidden=%d source=%@ borderless=%@ fullscreen=%d",
                 titleBar?@"on":@"off",(unsigned long)window.styleMask,
                 [window standardWindowButton:NSWindowCloseButton].hidden,
                 [window standardWindowButton:NSWindowMiniaturizeButton].hidden,
-                [window standardWindowButton:NSWindowZoomButton].hidden]);
+                [window standardWindowButton:NSWindowZoomButton].hidden,
+                titleBarSource, borderless ? ([borderless boolValue] ? @"YES" : @"NO") : @"unset",
+                (window.styleMask & NSWindowStyleMaskFullScreen) != 0]);
         }
         // Older profiles still force layout on real resize/backing events. The
         // periodic chrome poll itself must never reconstruct an unchanged surface.
@@ -233,7 +260,10 @@ static void configureWindows(void) {
 __attribute__((constructor)) static void loadFrameAdapter(void) {
     const char *policy=getenv("FNMAC_WINDOW_REFRESH_POLICY");
     legacyWindowRefresh=policy && (!strcmp(policy,"1.6.1") || !strcmp(policy,"1.6.2") || !strcmp(policy,"1.6.3") || !strcmp(policy,"1.6.4"));
-    @autoreleasepool { NSProcessInfo.processInfo.processName = @"Fortnite"; }
+    @autoreleasepool {
+        NSProcessInfo.processInfo.processName = @"Fortnite";
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{@"fnmactweak.borderlessWindowEnabled": @NO}];
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         installOrientationAdapter();
         for(NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidEndLiveResizeNotification,
