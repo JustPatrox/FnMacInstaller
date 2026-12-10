@@ -11,8 +11,16 @@ Working version: **2.0.4**, internal build **41**.
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
 
+## 2.0.4
+
+Version **2.0.4**, internal build **41**.
+
 - Keep a smaller landscape game window at its current size on startup instead of enlarging it automatically. Portrait and oversized windows still use the usual initial fit.
 - Discord Rich Presence now skips unrelated log messages before decoding them, reducing launcher CPU work during bursts of asset-loading messages.
+
+- Manual Apply Profile can refresh the window component from an earlier same-build preview without downloading the IPA again.
+
+These changes reduce measured overhead. Resolution of reported gameplay stutter on affected Macs remains unconfirmed.
 
 ## 2.0.3
 
