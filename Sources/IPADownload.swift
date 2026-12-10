@@ -68,13 +68,15 @@ final class IPATransfer: NSObject, URLSessionDataDelegate {
     private var completion: Completion?
     private let progress: (Int64,Int64) -> Void
     private let maximum: Int64
+    private let validateURL:(URL)->Bool
     private var received: Int64=0
     private var expected: Int64 = -1
     private var failure: Error?
     private var lastProgress = Date.distantPast
     init(maximum:Int64, configuration:URLSessionConfiguration = .ephemeral,
+         validateURL:@escaping(URL)->Bool = IPAEntry.secure,
          progress:@escaping(Int64,Int64)->Void, completion:@escaping Completion) {
-        self.maximum=maximum;self.progress=progress;self.completion=completion
+        self.maximum=maximum;self.validateURL=validateURL;self.progress=progress;self.completion=completion
         super.init()
         configuration.timeoutIntervalForRequest=60
         configuration.timeoutIntervalForResource=7200
@@ -85,7 +87,7 @@ final class IPATransfer: NSObject, URLSessionDataDelegate {
     func start(_ url:URL) {
         guard task == nil else { return }
         do {
-            guard IPAEntry.secure(url) else { throw DownloadError("A secure HTTPS download URL is required.") }
+            guard validateURL(url) else { throw DownloadError("A secure HTTPS download URL is required.") }
             let owned=try TemporaryIPA();self.owned=owned
             guard FileManager.default.createFile(atPath:owned.file.path,contents:nil,attributes:[.posixPermissions:0o600]) else {
                 throw DownloadError("Could not create the temporary IPA.")
@@ -102,7 +104,7 @@ final class IPATransfer: NSObject, URLSessionDataDelegate {
     }
     func urlSession(_ session:URLSession, task:URLSessionTask, willPerformHTTPRedirection response:HTTPURLResponse,
                     newRequest request:URLRequest, completionHandler:@escaping(URLRequest?)->Void) {
-        guard let url=request.url,IPAEntry.secure(url) else {
+        guard let url=request.url,validateURL(url) else {
             failure=DownloadError("The server redirected to an insecure URL.")
             completionHandler(nil);return
         }
@@ -111,7 +113,7 @@ final class IPATransfer: NSObject, URLSessionDataDelegate {
     func urlSession(_ session:URLSession, dataTask:URLSessionDataTask, didReceive response:URLResponse,
                     completionHandler:@escaping(URLSession.ResponseDisposition)->Void) {
         guard let http=response as? HTTPURLResponse, http.statusCode == 200,
-              let url=http.url,IPAEntry.secure(url) else {
+              let url=http.url,validateURL(url) else {
             failure=DownloadError("The download server did not return a valid file. Refresh the IPA list and try again.")
             completionHandler(.cancel);return
         }

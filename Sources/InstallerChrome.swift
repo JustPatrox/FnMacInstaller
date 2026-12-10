@@ -58,9 +58,9 @@ struct InstallerCardSurface:View {
 }
 
 enum LaunchPage:Int,CaseIterable {
-    case install, archive, settings
-    var title:String {["Install Fortnite","Use my IPA","Settings"][rawValue]}
-    var icon:String {["arrow.down.circle","shippingbox","slider.horizontal.3"][rawValue]}
+    case install, archive, settings, assets
+    var title:String {["Install Fortnite","Use my IPA","Settings","Update Assets"][rawValue]}
+    var icon:String {["arrow.down.circle","shippingbox","slider.horizontal.3","arrow.triangle.2.circlepath"][rawValue]}
 }
 enum TransferScene {
     case downloading, installing, replace, complete, failed, cancelled
@@ -73,6 +73,8 @@ enum TransferScene {
     case .complete:return "checkmark.circle";case .failed:return "exclamationmark.circle";case .cancelled:return "xmark.circle"}}
 }
 final class LaunchModel:ObservableObject {
+    // LaunchModel is created with the existing AppDelegate on the main thread.
+    let assets=MainActor.assumeIsolated {AssetUpdateAssistant()}
     @Published var transferScene:TransferScene = .downloading
     @Published var transferMessage=""
     @Published var packageName=""
@@ -176,6 +178,7 @@ private struct BuildTile:View {
 struct LaunchShell:View {
     @ObservedObject var model:LaunchModel
     let settings:NSView
+    var installationBusy:()->Bool={false}
     @Namespace private var nav
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.accessibilityReduceTransparency) private var solid
@@ -205,11 +208,12 @@ struct LaunchShell:View {
                     case .install: catalogue
                     case .archive: archive
                     case .settings: InstallerNativePane(pane:settings).padding(.horizontal,19)
+                    case .assets: AssetUpdateView(manager:model.assets,busy:installationBusy)
                     }
                 }.id(model.page).transition(reduce ? .identity : .opacity.combined(with:.offset(y:4))).animation(movement,value:model.page)
                  .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
 
-                if model.page != .settings {footer}
+                if model.page != .settings && model.page != .assets {footer}
             }}
         }.frame(maxWidth:.infinity,maxHeight:.infinity).preferredColorScheme(.dark)
     }

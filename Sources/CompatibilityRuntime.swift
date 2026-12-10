@@ -18,11 +18,13 @@ enum CompatibilityRuntime {
         let installed=ReleaseUpdater.build(app),shipped=ReleaseUpdater.build(template)
         guard installed<=shipped else {return false}
         if !supportsProfiles(app) || installed<shipped {return true}
-        // This check only informs manual Apply Profile. During a pending release
-        // the window component can change without incrementing the build.
-        let relative="Contents/Resources/FnMacFrameCompat.dylib"
-        guard let bundled=frameBytes(template.appendingPathComponent(relative)) else {return false}
-        return frameBytes(app.appendingPathComponent(relative)) != bundled
+        // Manual Apply Profile must also distinguish same-build local trials.
+        // Compare only the small compatibility libraries, never the game/assets.
+        for relative in componentPaths where relative.hasSuffix(".dylib") {
+            guard let bundled=frameBytes(template.appendingPathComponent(relative)) else {continue}
+            if frameBytes(app.appendingPathComponent(relative)) != bundled {return true}
+        }
+        return false
     }
     private static func frameBytes(_ url:URL) -> Data? {
         let fd=Darwin.open(url.path,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW)
