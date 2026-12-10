@@ -60,7 +60,8 @@ enum Installer {
         }
     }
 
-    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, register: Bool = true, allowUntested: Bool = false, progress: (String) -> Void) throws -> Installation {
+    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, register: Bool = true, allowUntested: Bool = false, optionalDylibs:[OptionalDylib] = [], progress: (String) -> Void) throws -> Installation {
+        try OptionalDylibs.validateSelection(optionalDylibs)
         guard input.isFileURL, input.pathExtension.lowercased() == "ipa",
               try input.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw InstallError(message: "Choose a local .ipa file.")
@@ -153,7 +154,7 @@ enum Installer {
         if patch {
             validation = try Compatibility.patchKnownBuild(bundle, allowUntested:allowUntested)
             progress("Applying compatibility fixes and local signing…")
-            try Compatibility.prepare(bundle, scratch: scratch, validation:validation)
+            try Compatibility.prepare(bundle, scratch: scratch, validation:validation, optionalDylibs:optionalDylibs)
         }
         let signature = try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle.path], log: scratch.appendingPathComponent("signature.log"))
         if patch && signature.status != 0 {
@@ -392,66 +393,14 @@ enum Compatibility {
         return changes.isEmpty ? "Platform already compatible; local signature renewed" : changes.joined(separator: "; ")
     }
 
-    static let bypassRepository = BypassReleases.repository
-    static let bypassLinkedName = "FnMacBypass-V44.10.1.dylib"
-    static let bypassMaximumSize = 64*1024*1024
-
-    struct LatestBypass {
-        let name: String
-        let tag: String
-        let data: Data
-    }
-
-    static func latestBypass() throws -> LatestBypass {
-        let api = URL(string: "https://api.github.com/repos/\(bypassRepository)/releases?per_page=100")!
-        let releases: [GitHubRelease]
-        do { releases = try JSONDecoder().decode([GitHubRelease].self, from: ReleaseUpdater.download(api, limit: 2*1024*1024)) }
-        catch { throw fail("Could not read the \(bypassRepository) releases: \(error.localizedDescription)") }
-        guard let (release, version) = BypassReleases.newest(releases) else {
-            throw fail("\(bypassRepository) has no published \(BypassReleases.tagPrefix)X.Y.Z release with a bypass.")
-        }
-        let prefix = "https://github.com/\(bypassRepository)/releases/download/\(release.tag_name)/".lowercased()
-        let dylibs = release.files { $0.name == "FnMacBypass-V\(version).dylib" }
-        guard dylibs.count == 1, let dylib = dylibs.first, !dylib.name.contains("/"),
-              dylib.size > 0, dylib.size <= bypassMaximumSize,
-              let checksum = release.files(where: { $0.name == dylib.name + ".sha256" }).first,
-              checksum.size > 0, checksum.size <= 1024,
-              [dylib, checksum].allSatisfy({ $0.browser_download_url.absoluteString.lowercased().hasPrefix(prefix) }) else {
-            throw fail("The \(bypassRepository) release \(release.tag_name) has no FnMacBypass-V\(version).dylib with a matching .sha256 asset.")
-        }
-        let expected: String
-        do {
-            let text = String(decoding: try ReleaseUpdater.download(checksum.browser_download_url, limit: 1024), as: UTF8.self)
-            expected = (text.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? "").lowercased()
-        } catch { throw fail("Could not download \(checksum.name): \(error.localizedDescription)") }
-        guard expected.count == 64, expected.allSatisfy({ $0.isHexDigit }) else { throw fail("\(checksum.name) does not contain a valid SHA-256 digest.") }
-        let data: Data
-        do { data = try ReleaseUpdater.download(dylib.browser_download_url, limit: dylib.size) }
-        catch { throw fail("Could not download \(dylib.name): \(error.localizedDescription)") }
-        guard data.count == dylib.size, ReleaseUpdater.hash(data) == expected else {
-            throw fail("\(dylib.name) from \(release.tag_name) failed SHA-256 verification. The install was stopped.")
-        }
-        return LatestBypass(name: dylib.name, tag: release.tag_name, data: data)
-    }
-
-    static func installBypass(_ bypass: LatestBypass, into app: URL) throws {
-        let frameworks = app.appendingPathComponent("Frameworks", isDirectory: true)
-        try fm.createDirectory(at: frameworks, withIntermediateDirectories: true)
-        let target = frameworks.appendingPathComponent(bypassLinkedName)
-        if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
-        try bypass.data.write(to: target, options: .atomic)
-        try fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: target.path)
-    }
-
-    static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil) throws {
-        let bypass = try latestBypass()
-        try installBypass(bypass, into: app)
+    static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil, optionalDylibs:[OptionalDylib] = []) throws {
+        let optional=try OptionalDylibs.install(optionalDylibs,into:app)
         guard let iterator = fm.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey]) else {
             throw fail("Could not enumerate the bundle.")
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.0.9 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.1.0 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -462,14 +411,14 @@ enum Compatibility {
         }
         guard !binaries.isEmpty else { throw fail("The IPA contains no recognized binaries.") }
         report.append(validation?.report ?? "No tested-build receipt supplied.")
-        report.append("Bypass: \(bypass.name) from \(bypassRepository) \(bypass.tag), SHA-256 verified, installed as Frameworks/\(bypassLinkedName).")
+        report.append(contentsOf:optional.report)
         report.append("Located the unique UTF-16 memory-configuration constant by content; RequiredEntitlements → OptionalEntitlements.")
         for binary in binaries {
             report.append(binary.path.replacingOccurrences(of: app.path+"/", with: "") + ": " + (try retarget(binary)))
         }
         let mainInfo = try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Info.plist")), format: nil) as? [String:Any]
         guard let mainName = mainInfo?["CFBundleExecutable"] as? String else { throw fail("Missing main executable.") }
-        try AdapterLoader.link(app.appendingPathComponent(mainName))
+        try AdapterLoader.link(app.appendingPathComponent(mainName),additionalPaths:optional.paths)
         report.append("Compatibility adapters linked as ordinary executable dependencies; DYLD_INSERT_LIBRARIES is not required.")
         for bundle in bundles + [app] {
             let plist = bundle.appendingPathComponent("Info.plist")
@@ -849,6 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     func start(_ file: URL) -> Bool {
         guard !busy else { return false }
+        let optionalDylibs = launcher.page == .archive && downloaded == nil ? launcher.optionalDylibs : []
         if downloaded == nil {launcher.fromCatalog=false;launcher.packageName=file.deletingPathExtension().lastPathComponent.replacingOccurrences(of:"_",with:" ")}
         let replacement: InstallIdentity?
         do {
@@ -861,15 +811,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
                 launcher.transferMessage="Fortnite is already installed at "+target.path+". Replace this copy? Game downloads and preferences are kept. You may need to sign in again."
                 replacementAction={ [weak self] in
                     guard let self else{return};self.replacementAction=nil
-                    self.performInstall(file,replacement:replacement)
+                    self.performInstall(file,replacement:replacement,optionalDylibs:optionalDylibs)
                 }
                 return true
             }
         } catch { showTransferError(error.localizedDescription);return false }
-        performInstall(file,replacement:replacement)
+        performInstall(file,replacement:replacement,optionalDylibs:optionalDylibs)
         return true
     }
-    private func performInstall(_ file:URL,replacement:InstallIdentity?) {
+    private func performInstall(_ file:URL,replacement:InstallIdentity?,optionalDylibs:[OptionalDylib]) {
         busy = true
         setInstallationState(file.deletingPathExtension().lastPathComponent.replacingOccurrences(of:"_",with:" ").replacingOccurrences(of:"-",with:" "))
         choose.isEnabled = false
@@ -881,7 +831,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         let allowUntested = FnMacOptions.allowUntestedIPAs
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                try Installer.extract(file, to: selectedOutput, patch: true, replacement:replacement, allowUntested:allowUntested) { message in
+                try Installer.extract(file, to: selectedOutput, patch: true, replacement:replacement, allowUntested:allowUntested, optionalDylibs:optionalDylibs) { message in
                     DispatchQueue.main.async { self.status.stringValue = message; self.transferDetail.stringValue = message;self.launcher.transferMessage=message }
                 }
             }

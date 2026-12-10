@@ -52,12 +52,23 @@ enum AdapterLoader {
             return paths.allSatisfy { name in names.filter { $0 == name }.count == 1 }
         } catch { return false }
     }
-    static func link(_ executable: URL) throws {
+    static func link(_ executable: URL, additionalPaths:[String] = []) throws {
+        guard additionalPaths.count<=8,Set(additionalPaths).count==additionalPaths.count,
+              additionalPaths.allSatisfy({ $0.hasPrefix("@executable_path/Frameworks/") && $0.lowercased().hasSuffix(".dylib") &&
+                  !$0.contains("..") && !$0.contains(":") && !$0.contains("\\") &&
+                  !$0.unicodeScalars.contains(where:CharacterSet.controlCharacters.contains) }) else {
+            throw AdapterLoaderError("Invalid optional dylib dependencies.")
+        }
         var data = try Data(contentsOf:executable)
         var table = try commands(data)
         let names = try dependencies(table)
-        if paths.allSatisfy({ names.contains($0) }) { return }
-        guard !paths.contains(where:{ names.contains($0) }) else { throw AdapterLoaderError("Incomplete adapter dependency set.") }
+        let required=paths+additionalPaths
+        guard required.allSatisfy({name in names.filter{$0==name}.count<=1}) else {throw AdapterLoaderError("Duplicate dylib dependencies.")}
+        guard paths.allSatisfy({names.contains($0)}) || !paths.contains(where:{names.contains($0)}) else {
+            throw AdapterLoaderError("Incomplete adapter dependency set.")
+        }
+        let missing=required.filter{!names.contains($0)}
+        if missing.isEmpty {return}
         var boundary = data.count
         for c in table {
             if try word(c,0) == 0x21 || word(c,0) == 0x2c {
@@ -72,7 +83,7 @@ enum AdapterLoader {
                 }
             }
         }
-        let additions = paths.map { name -> Data in
+        let additions = missing.map { name -> Data in
             let bytes = Data(name.utf8)+Data([0]); let size = (24+bytes.count+7) & ~7
             var c = Data(count:size); put(0xc,&c,0);put(UInt32(size),&c,4);put(24,&c,8)
             c.replaceSubrange(24..<24+bytes.count,with:bytes);return c

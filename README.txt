@@ -1,4 +1,6 @@
-FnMacInstaller 2.0.3 (40), local candidate: reduces redundant title-bar observer work. Game performance still needs real-play validation. Supports the tested Fortnite 44.00.1 Regular, Tweaked and KBM IPAs. Settings > Installation adds optional experimental installation for untested Fortnite builds, off by default; structural, encryption, unique patch-location and signature checks remain in force. Settings > Diagnostics can launch/record a lightweight local report; Control-Option-L marks a stutter while recording. See README.md for details.
+FnMacInstaller 2.1.0 (47)
+
+Glass Tabs uses native-size text and controls. Use my IPA > Advanced accepts your own optional ARM64 dylibs; originals are preserved and installation starts only when you press Install IPA. Advanced and Settings disclosures have full-row click areas. Signed auto-update supports both trusted public keys. Update Assets remains temporarily unavailable.
 
 FnMacInstaller
 

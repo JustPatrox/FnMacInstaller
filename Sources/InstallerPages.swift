@@ -138,11 +138,6 @@ final class InstallerStatusPill:NSTextField {
     }
 }
 
-private final class FoldControl:NSButton {
-    weak var body:NSView?
-    @objc func fold(){guard let body else{return};body.isHidden.toggle();state=body.isHidden ? .off : .on
-        image=NSImage(systemSymbolName:body.isHidden ? "chevron.right" : "chevron.down",accessibilityDescription:nil)}
-}
 private final class InstallerFormDocument:NSView {override var isFlipped:Bool {true}}
 
 extension AppDelegate {
@@ -170,15 +165,17 @@ extension AppDelegate {
             child.bottomAnchor.constraint(equalTo:parent.bottomAnchor,constant:-inset)])
     }
     func buildInterface() {
-        window=NSWindow(contentRect:.init(x:0,y:0,width:706,height:405),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
+        window=NSWindow(contentRect:NSRect(origin:.zero,size:InstallerUIScale.defaultWindow),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
         window.title="FnMacInstaller";window.titleVisibility = .visible;window.titlebarAppearsTransparent=true;window.appearance=NSAppearance(named:.darkAqua);window.isOpaque=false;window.backgroundColor = .clear
-        window.contentMinSize = .init(width:600,height:360);window.isReleasedWhenClosed=false;window.delegate=self;window.center()
+        window.contentMinSize = InstallerUIScale.minimumWindow;window.isReleasedWhenClosed=false;window.delegate=self;window.center()
         // Keep the install/catalog controllers and their progress controls intact.
         let settings=settingsPage()
+        InstallerUIScale.enlargeNativeTree(settings)
         catalogSelector.target=self;catalogSelector.action=#selector(catalogSelectionChanged)
         launcher.destination=outputURL.path
         launcher.navigate={ [weak self] in self?.selectPage($0) }
         launcher.choose={ [weak self] in self?.pick() }
+        launcher.chooseDylibs={ [weak self] in self?.chooseOptionalDylibs() }
         launcher.pickDestination={ [weak self] in self?.pickOutput() }
         launcher.refresh={ [weak self] in self?.refreshCatalog() }
         launcher.select={ [weak self] i in
@@ -297,9 +294,14 @@ extension AppDelegate {
         return view
     }
     func folded(_ title:String,_ body:NSView)->NSView {
-        let toggle=FoldControl(title:title,target:nil,action:nil);toggle.target=toggle;toggle.action=#selector(FoldControl.fold)
-        toggle.body=body;toggle.isBordered=false;toggle.alignment = .left;toggle.font = .systemFont(ofSize:13,weight:.semibold)
-        toggle.image=NSImage(systemSymbolName:"chevron.right",accessibilityDescription:nil);toggle.imagePosition = .imageLeading
+        let toggle=InstallerDisclosureButton(frame:.zero);toggle.title=title
+        toggle.identifier = .init("installer.disclosure."+title.lowercased().replacingOccurrences(of:" ",with:"-"))
+        toggle.setAccessibilityIdentifier(toggle.identifier!.rawValue)
+        toggle.heightAnchor.constraint(greaterThanOrEqualToConstant:32).isActive=true
+        toggle.onToggle={ [weak toggle,weak body] in
+            guard let toggle,let body else{return}
+            body.isHidden.toggle();toggle.expanded = !body.isHidden
+        }
         let stack=vertical([toggle,body],spacing:8);body.isHidden=true
         return stack
     }
@@ -505,6 +507,7 @@ extension AppDelegate {
         setBusyControls(false)
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool {
+        if launcher.dylibWorking {alert("Preparing optional dylibs","Please wait for the dylib operation to finish before closing.");return false}
         if replacementAction != nil {launcher.dismissTransfer();return true};guard busy else{catalogRequest?.cancel();return true}
         if isDownloading {
             let alert=NSAlert();alert.messageText="Cancel the download and close?"
@@ -529,7 +532,7 @@ extension AppDelegate {
         launcher.entries=catalog;launcher.select(2)
         guard selectedEntry?.name.contains("KBM")==true,launcher.selection==2 else{return false}
         for size in [NSSize(width:600,height:360),NSSize(width:706,height:373)] {
-            window.setContentSize(size)
+            window.setContentSize(InstallerUIScale.size(size))
             for i in LaunchPage.allCases.map(\.rawValue)+[0] {
                 launcher.navigate(i);RunLoop.main.run(until:Date(timeIntervalSinceNow:0.27));root.layoutSubtreeIfNeeded()
                 guard launcher.page.rawValue==i else{return false}
@@ -538,6 +541,26 @@ extension AppDelegate {
                     root.cacheDisplay(in:root.bounds,to:rep)
                     let base=URL(fileURLWithPath:CommandLine.arguments[n+1])
                     do {try rep.representation(using:.png,properties:[:])?.write(to:base.deletingLastPathComponent().appendingPathComponent(["Install.png","Import.png","Settings.png"][i]))}catch{return false}
+                    if i==LaunchPage.archive.rawValue {
+                        func findDisclosure(_ view:NSView)->InstallerDisclosureButton? {
+                            if let button=view as? InstallerDisclosureButton,button.identifier?.rawValue=="installer.archive.advanced" {return button}
+                            for child in view.subviews {if let found=findDisclosure(child){return found}}
+                            return nil
+                        }
+                        guard let disclosure=findDisclosure(root),disclosure.bounds.width>root.bounds.width*0.8,
+                              disclosure.bounds.height>=InstallerUIScale.points(32)-0.5,!launcher.advancedExpanded else{return false}
+                        for x in [4.0,disclosure.bounds.midX,disclosure.bounds.width-4] {
+                            guard let parent=disclosure.superview,disclosure.hitTest(disclosure.convert(NSPoint(x:x,y:disclosure.bounds.midY),to:parent))===disclosure else{return false}
+                        }
+                        disclosure.performClick(nil)
+                        guard launcher.advancedExpanded else{return false}
+                        RunLoop.main.run(until:Date(timeIntervalSinceNow:0.25));root.layoutSubtreeIfNeeded()
+                        guard let advanced=root.bitmapImageRepForCachingDisplay(in:root.bounds) else{return false}
+                        root.cacheDisplay(in:root.bounds,to:advanced)
+                        do {try advanced.representation(using:.png,properties:[:])?.write(to:base.deletingLastPathComponent().appendingPathComponent("Advanced.png"))}catch{return false}
+                        disclosure.performClick(nil)
+                        guard !launcher.advancedExpanded else{return false}
+                    }
                 }
             }
         }
@@ -548,7 +571,11 @@ extension AppDelegate {
             if v.identifier?.rawValue=="installer.buildNotes.toggle" {return v as? NSButton}
             for c in v.subviews {if let h=header(c){return h}};return nil
         }
-        guard let h=header(root),h.bounds.width>window.frame.width*0.8,h.bounds.height>=44 else{return false}
+        guard let h=header(root) else{return false}
+        let headerRect=h.convert(h.bounds,to:root),hostRect=chromeHost.convert(chromeHost.bounds,to:root)
+        guard headerRect.width>window.frame.width*0.8,headerRect.height>=InstallerUIScale.points(44)-0.5,
+              abs(hostRect.width/chromeHost.bounds.width-1)<0.001,
+              abs(hostRect.height/chromeHost.bounds.height-1)<0.001 else{return false}
         for x in [4.0,h.bounds.midX,h.bounds.width-4] {
             guard let parent=h.superview,h.hitTest(h.convert(NSPoint(x:x,y:h.bounds.midY),to:parent)) === h else{return false}
             let before=launcher.notesExpanded;h.performClick(nil)
@@ -602,8 +629,8 @@ extension AppDelegate {
         guard !busy,replacementAction==nil,!launcher.hasProgress,FileManager.default.fileExists(atPath:contents.path) else{return false}
         print("PASS: existing install requires explicit confirmation; cancelling returns without replacing files")
         print("PASS: title icon; click opens dedicated transfer page; install, completion and Done; simulated input, no network/install")
-        print("PASS: shared full-window backdrop; 44pt build notes header toggles, left/center/right hit targets")
-        print("PASS: three peer tabs, selection, local IPA staged without installing, 600 and 706 pt windows")
+        print("PASS: shared full-window backdrop; scaled build-notes header toggles, left/center/right hit targets")
+        print("PASS: three peer tabs; enlarged native fonts/layout at compact and default sizes; hosting coordinates stay 1:1")
         return true
     }
     func checkInterface() -> Bool {

@@ -10,4 +10,11 @@
 - Publish only when the user requests it. Do not push, create a tag/release, or change the update channel just because a version was prepared.
 - No code comments in any new or modified code.
 - Commit messages: never include `Co-Authored-By:` lines or any reference to Claude, AI, an assistant or a co-author. Clean, direct messages without co-author trailers.
+
 - On a failed/offline release lookup, verify the actual published release before using `--published-tag`; do not assume a local/draft tag was published.
+
+## Disclosure click areas
+
+- Every collapsible section must use the shared full-row disclosure control, including Advanced, Compatibility profile, Diagnostics and future sections.
+- The chevron, label and empty trailing area must all toggle the section. Use a minimum row height of 32 points before UI scaling; retain native keyboard activation, focus and accessibility state.
+- Verify the left, center and right click regions whenever adding or modifying a disclosure. Never use a chevron-only or label-only hit area.

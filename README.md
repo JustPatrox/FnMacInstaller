@@ -5,19 +5,28 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.0.9**, internal build **46**.
+Working version: **2.1.0**, internal build **47**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.0
+
+Version **2.1.0**, internal build **47**.
+
+- Integrates AlexGRDev's `v2.0.9` source tag (`aeae0fc`), already contained in the current merge base, while preserving the local Glass Tabs interface and signed auto-update support.
+- Advanced, Compatibility profile, Diagnostics and Installer updates share a native disclosure header with a full-width click area, minimum 32-point row height before UI scaling, keyboard activation and accessible state. The rule is recorded in AGENTS.md for future sections.
+- Use my IPA → **Advanced** is a collapsible section, closed by default, containing optional dylibs: select your own local ARM64 files with **Add dylibs…**, review the list and remove individual entries before pressing **Install IPA**. The IPA chooser remains visible above it; opening or closing Advanced preserves both selections. There is no predefined dylib catalog or automatic dylib download. An empty selection preserves the libraries already in the IPA; catalog installs do not inherit this selection.
+- Selected dylibs are copied into `Frameworks/FnMacOptional/`. Dependencies are appended to the executable without changing existing ordinals, then retargeted libraries and the staged bundle are locally signed and verified before committing the installation. Original local files are unchanged.
+- The optional list accepts up to eight libraries, 64 MiB per file and 128 MiB total. Links, malformed or unsupported Mach-O files and duplicate filenames are rejected. Selected bytes are snapshotted before installation; remove an entry with its × button. External libraries must be compatible with the IPA and include any non-system dependencies they need.
+- The enlarged Glass Tabs interface uses real font, control and layout metrics rather than magnifying a rendered view, keeping native text sharp. Update Assets remains excluded, and signed auto-update and compatibility profiles remain available.
 
 ## 2.0.9
 
 Version **2.0.9**, internal build **46**.
 
 - Window: the title bar and its traffic-light buttons stay visible by default. The KBM tweak no longer forces borderless mode at launch. Set `FNMAC_SHOW_TITLEBAR` or the `ShowFortniteTitleBar` option to change it.
-- Bypass: every install now downloads the bypass from the public AlexGRDev/FnMacInstaller repository, without authentication. Among its published, non-prerelease releases tagged `bypass-VX.Y.Z`, the installer picks the highest X.Y.Z (numeric comparison, not publication date), downloads its `FnMacBypass-VX.Y.Z.dylib` and `FnMacBypass-VX.Y.Z.dylib.sha256` assets, checks the SHA-256 and installs the dylib as `Frameworks/FnMacBypass-V44.10.1.dylib` (the name the game binary links), replacing the IPA's copy. The installer no longer bundles a bypass.
-- If no `bypass-V` release exists, the release cannot be read, the download fails or the SHA-256 does not match, the install stops with an error. No older or cached bypass is used instead.
 - The bypass is built in the private AlexGRDev/FnMacNativePort repository. `Tools/SyncBypass.sh` (needs an authenticated `gh` with write access to AlexGRDev/FnMacInstaller) takes its latest release, verifies the dylib against its `.sha256` and publishes both as the `bypass-VX.Y.Z` release of AlexGRDev/FnMacInstaller, without marking it as the latest release. `--dry-run` only downloads and verifies; `--source-tag TAG` picks another source release.
 - The bypass currently published in FnMacNativePort (V44.10.2) has not been verified in game.
 - Updates: the signed update manifest is accepted if it validates with either embedded Ed25519 key, JustPatrox's `UpdatePublicKey.bin` or AlexGRDev's `UpdatePublicKey-macbook.bin`. Any other signature is rejected and nothing is installed.
