@@ -5,11 +5,23 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.0.2**, internal build **39**.
+Working version: **2.0.3**, internal build **40**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.0.3
+
+Version **2.0.3**, internal build **40**.
+
+Performance:  coalesce external title-bar/control changes once per main run-loop turn and ignore unchanged KVO values. Explicit option changes remain synchronous. A synthetic 500-burst fixture reduces full policy applications from 3,500 to one; this measures eliminated UI work, not an in-game FPS guarantee. Temporary 1.6.1–1.6.4 profiles now refresh the drawable on window events rather than unconditionally on every one-second chrome poll. Actual resize/backing changes still trigger a refresh.
+
+Gameplay improvement on the affected Macs is still awaiting user confirmation; the regression tests verify eliminated redundant UI/drawable work, not a guaranteed FPS improvement.
+
+### Glass Tabs
+
+**Install Fortnite**, **Use my IPA** and **Settings** use the selected Glass Tabs layout. Choosing or dropping a local file stages it; **Install IPA** starts installation. **Download & Install** uses a dedicated transfer screen with measured progress, pause/resume and cancel. **Settings → Installer updates** retains manual and automatic update checks.
 
 ## 2.0.2
 
@@ -317,7 +329,7 @@ Settings → **Compatibility Profile** switches the next-launch feature set with
 - **1.6.4 (Temporary)**: adds the 1.6.4-style window refresh method for temporary compatibility testing.
 - **Continue Run (1.6.5-style)**: adds the Continue Run / Infinites transition fix.
 
-These are curated feature sets in one current runtime, **not exact historical binaries** or a guaranteed performance fix. Session storage, audio, input and RPC implementations remain current in every profile. The temporary 1.6.1–1.6.4 profiles select their shared unconditional window/drawable refresh policy; current bounded background diagnostics are retained. It uses the pre-Continue-Run feature set and leaves saved VSync settings unchanged. Profile schema 3 triggers a component-only update for older runtimes before this new policy can be selected. The shared preference survives installer/game-component updates. Select a profile and press **Apply Profile**; an already running game is unaffected until its next launch. Reset to Defaults selects Recommended again.
+These are curated feature sets in one current runtime, **not exact historical binaries** or a guaranteed performance fix. Session storage, audio, input and RPC implementations remain current in every profile. The temporary 1.6.1–1.6.4 profiles select their shared forced drawable refresh on window changes, without rebuilding an unchanged surface on each timer tick; current bounded background diagnostics are retained. It uses the pre-Continue-Run feature set and leaves saved VSync settings unchanged. Profile schema 3 triggers a component-only update for older runtimes before this new policy can be selected. The shared preference survives installer/game-component updates. Select a profile and press **Apply Profile**; an already running game is unaffected until its next launch. Reset to Defaults selects Recommended again.
 
 For an existing installation without profile support, select its outer Fortnite.app and quit the game before Apply Profile. The installer performs a one-time, verified, transactional replacement of only the bundled bootstrap and three compatibility adapters. It keeps the embedded game executable, downloaded data and session vault untouched, rejects a newer runtime/different update key, and rolls back on failure. Later switches only save a preference and do not re-sign the application. No historical release downloads or extra IPAs are needed.
 

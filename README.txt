@@ -1,10 +1,10 @@
-FnMacInstaller 2.0.2 (39): Supports the tested Fortnite 44.00.1 Regular, Tweaked and KBM IPAs. Settings > Installation adds optional experimental installation for untested Fortnite builds, off by default; structural, encryption, unique patch-location and signature checks remain in force. Settings > Diagnostics can launch/record a lightweight local report; Control-Option-L marks a stutter while recording. See README.md for details.
+FnMacInstaller 2.0.3 (40), local candidate: reduces redundant title-bar observer work. Game performance still needs real-play validation. Supports the tested Fortnite 44.00.1 Regular, Tweaked and KBM IPAs. Settings > Installation adds optional experimental installation for untested Fortnite builds, off by default; structural, encryption, unique patch-location and signature checks remain in force. Settings > Diagnostics can launch/record a lightweight local report; Control-Option-L marks a stutter while recording. See README.md for details.
 
 FnMacInstaller
 
 1. Drag FnMacInstaller.app to Applications.
 2. Eject this disk image and open FnMacInstaller from Applications.
-3. Use Install Fortnite to download and install a catalog IPA, or Use your IPA to choose/drop an existing tested file.
+3. Use Install Fortnite to download and install a catalog IPA, or Use my IPA to choose/drop an existing file and press Install IPA.
 4. The default output is /Applications/Fortnite.app. Change… can choose another destination.
 5. If Fortnite.app already exists, quit it and choose Replace (or Cancel).
 6. Choose Open, Open Folder or Done when installation finishes.
@@ -78,7 +78,7 @@ Recommended frame pacing is on by default: VSync is enabled at startup and lobby
 
 Compatibility profiles: Settings > Compatibility Profile > Apply Profile. Recommended adds the latest compatibility improvements and configurable frame pacing; Classic (1.6.0-style) adds the core Mac compatibility feature set; 1.6.1 and 1.6.2 (Temporary) add their native title-bar/window refresh method; 1.6.3 (Temporary) adds its transparent overlay/window refresh method; 1.6.4 (Temporary) adds the 1.6.4-style window refresh method for temporary testing; Continue Run (1.6.5-style) adds the Continue Run / Infinites transition fix. These are current-runtime feature sets, not exact historical versions. Session/audio/input/RPC remain current. Existing VSync settings are not reverted. The profile is shared across supported installations and persists through updates; restarting Fortnite applies it. Older installations need a one-time component-only update while the game is closed; no IPA reinstall or map download is needed.
 
-The temporary 1.6.4 profile uses its unconditional window/drawable refresh policy and pre-Continue-Run feature set, with current session/RPC components and bounded background diagnostics. Schema 3 enables a component-only update from earlier profile runtimes.
+The temporary 1.6.4 profile uses its forced drawable refresh on window changes (not on idle timer ticks) and pre-Continue-Run feature set, with current session/RPC components and bounded background diagnostics. Schema 3 enables a component-only update from earlier profile runtimes.
 
 Profiles 1.6.1/1.6.2 share historical window behavior, as do 1.6.3/1.6.4. The current session vault and RPC remain common; these are window-method presets rather than full historical-runtime downgrades.
 

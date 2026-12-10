@@ -138,6 +138,11 @@ final class InstallerStatusPill:NSTextField {
     }
 }
 
+private final class FoldControl:NSButton {
+    weak var body:NSView?
+    @objc func fold(){guard let body else{return};body.isHidden.toggle();state=body.isHidden ? .off : .on
+        image=NSImage(systemSymbolName:body.isHidden ? "chevron.right" : "chevron.down",accessibilityDescription:nil)}
+}
 private final class InstallerFormDocument:NSView {override var isFlipped:Bool {true}}
 
 extension AppDelegate {
@@ -165,68 +170,70 @@ extension AppDelegate {
             child.bottomAnchor.constraint(equalTo:parent.bottomAnchor,constant:-inset)])
     }
     func buildInterface() {
-        window=NSWindow(contentRect:NSRect(x:0,y:0,width:920,height:680),
-            styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-        window.title="FnMacInstaller";window.isReleasedWhenClosed=false;window.delegate=self
-        window.contentMinSize=NSSize(width:860,height:660);window.center()
-        window.styleMask.insert(.fullSizeContentView)
-        window.titlebarAppearsTransparent=true
-        window.isOpaque=false;window.backgroundColor = .clear
-        window.toolbarStyle = .unifiedCompact
-        let sidebar=NSView(),main=NSView()
-        chromeMainPane=main
-        let content=NSHostingView(rootView:InstallerChrome(state:chromeState,sidebar:sidebar,main:main))
-        content.sizingOptions=[]
-        chromeHost=content;window.contentView=content
-        let toolbar=NSToolbar(identifier:"FnMacInstaller.Navigation")
-        toolbar.delegate=self;toolbar.displayMode = .iconOnly;toolbar.allowsUserCustomization=false
-        toolbar.autosavesConfiguration=false;installerToolbar=toolbar;window.toolbar=toolbar
-        if let url=Bundle.main.url(forResource:"fnmaclogo",withExtension:"png") {headerIcon.image=NSImage(contentsOf:url)}
-        headerIcon.imageScaling = .scaleProportionallyUpOrDown
-        headerIcon.heightAnchor.constraint(equalToConstant:44).isActive=true
-        headerIcon.widthAnchor.constraint(equalToConstant:44).isActive=true
-        heading.font = .systemFont(ofSize:17,weight:.bold)
-        let brand=row([headerIcon,heading]);heading.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        let nav=vertical([],spacing:8)
-        for (n,title) in ["Install Fortnite","Use your IPA","Settings"].enumerated() {
-            let button=InstallerSidebarButton(title:title,target:self,action:#selector(navigationChanged(_:)))
-            button.tag=n;button.isBordered=false;button.setButtonType(.pushOnPushOff)
-            button.image=InstallerSidebarSymbols.image(InstallerSidebarSymbols.names[n]);button.imagePosition = .imageLeading
-            button.alignment = .left;button.font = .systemFont(ofSize:14,weight:.medium)
-            button.heightAnchor.constraint(equalToConstant:44).isActive=true
-            button.setAccessibilityIdentifier("installer.page.\(n)")
-            navigation.append(button);nav.addArrangedSubview(button)
-            button.widthAnchor.constraint(equalTo:nav.widthAnchor).isActive=true
+        window=NSWindow(contentRect:.init(x:0,y:0,width:706,height:405),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
+        window.title="FnMacInstaller";window.titleVisibility = .visible;window.titlebarAppearsTransparent=true;window.appearance=NSAppearance(named:.darkAqua);window.isOpaque=false;window.backgroundColor = .clear
+        window.contentMinSize = .init(width:600,height:360);window.isReleasedWhenClosed=false;window.delegate=self;window.center()
+        // Keep the install/catalog controllers and their progress controls intact.
+        let settings=settingsPage()
+        catalogSelector.target=self;catalogSelector.action=#selector(catalogSelectionChanged)
+        launcher.destination=outputURL.path
+        launcher.navigate={ [weak self] in self?.selectPage($0) }
+        launcher.choose={ [weak self] in self?.pick() }
+        launcher.pickDestination={ [weak self] in self?.pickOutput() }
+        launcher.refresh={ [weak self] in self?.refreshCatalog() }
+        launcher.select={ [weak self] i in
+            guard let self,!self.busy,self.catalog.indices.contains(i) else{return}
+            self.catalogSelector.selectItem(at:i);self.catalogSelectionChanged()
         }
-        let brandAndNav=vertical([brand,nav],spacing:28);pinTop(brandAndNav,in:sidebar,inset:12)
-        pageHeading.font = .systemFont(ofSize:27,weight:.bold)
-        pageSubtitle.font = .systemFont(ofSize:12);pageSubtitle.textColor = .secondaryLabelColor
-        let icon=pageIcon
-        icon.setAccessibilityLabel("Page icon")
-        icon.widthAnchor.constraint(equalToConstant:42).isActive=true
-        icon.heightAnchor.constraint(equalTo:icon.widthAnchor).isActive=true
-        let headerText=vertical([pageHeading,pageSubtitle],spacing:4)
-        let header=row([icon,headerText])
-        headerText.widthAnchor.constraint(equalTo:header.widthAnchor,constant:-52).isActive=true
-        pages=[downloadPage(),ownIPAPage(),settingsPage()]
-        for page in pages {pin(page,in:pageHost);page.isHidden=true}
-        outputButton.title="Change…";outputButton.target=self;outputButton.action=#selector(pickOutput);outputButton.bezelStyle = .rounded
-        outputButton.controlSize = .small
-        outputLabel.stringValue=installLocationText(outputURL);outputLabel.font = .systemFont(ofSize:12)
-        outputLabel.lineBreakMode = .byTruncatingMiddle;outputLabel.maximumNumberOfLines=1
-        outputLabel.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        let locationIcon=NSImageView();locationIcon.image=NSImage(systemSymbolName:"folder",accessibilityDescription:"Install location")
-        locationIcon.contentTintColor = .secondaryLabelColor
-        let location=row([locationIcon,outputLabel,NSView(),outputButton])
-        pin(location,in:destinationContainer)
-        pin(progressCard(),in:progressContainer);progressContainer.isHidden=true
-        let notice=label("It is recommended to keep VSync enabled in Fortnite. Turning it off may cause stuttering or unstable FPS.",size:11)
-        notice.textColor = .secondaryLabelColor;notice.setAccessibilityIdentifier("installer.vsyncDisclaimer")
-        pin(notice,in:noticeContainer)
-        let body=vertical([header,pageHost,destinationContainer,progressContainer,noticeContainer],spacing:20)
-        pin(body,in:main,inset:28)
-        pageHost.heightAnchor.constraint(greaterThanOrEqualToConstant:270).isActive=true
+        launcher.stage={ [weak self] url in self?.stageArchive(url) ?? false }
+        launcher.install={ [weak self] in
+            guard let self,!self.busy else{return}
+            if self.launcher.page == .install {self.downloadSelected()}
+            else if self.launcher.page == .archive,let url=self.launcher.local { _=self.start(url) }
+        }
+        let host=NSHostingView(rootView:LaunchShell(model:launcher,settings:settings))
+        host.sizingOptions=[]
+        let canvas=NSView(),rail=NSHostingView(rootView:InstallerWindowBackdrop())
+        rail.sizingOptions=[]
+        rail.identifier=NSUserInterfaceItemIdentifier("installer.sharedWindowBacking")
+        window.contentView=canvas;chromeHost=host
+        canvas.addSubview(rail);canvas.addSubview(host)
+        rail.translatesAutoresizingMaskIntoConstraints=false;host.translatesAutoresizingMaskIntoConstraints=false
+        let usable=window.contentLayoutGuide as! NSLayoutGuide
+        NSLayoutConstraint.activate([
+            rail.topAnchor.constraint(equalTo:canvas.topAnchor),rail.bottomAnchor.constraint(equalTo:canvas.bottomAnchor),
+            rail.leadingAnchor.constraint(equalTo:canvas.leadingAnchor),rail.trailingAnchor.constraint(equalTo:canvas.trailingAnchor),
+            host.topAnchor.constraint(equalTo:usable.topAnchor),host.bottomAnchor.constraint(equalTo:canvas.bottomAnchor),
+            host.leadingAnchor.constraint(equalTo:canvas.leadingAnchor),host.trailingAnchor.constraint(equalTo:canvas.trailingAnchor)])
+
+        // Let AppKit place the brand icon with its actual window title.
+        window.representedURL=Bundle.main.bundleURL
+        window.title="FnMacInstaller"
+        if let proxy=window.standardWindowButton(.documentIconButton),
+           let url=Bundle.main.url(forResource:"fnmaclogo",withExtension:"png"),let icon=NSImage(contentsOf:url) {
+            icon.size=NSSize(width:16,height:16);proxy.image=icon;proxy.isHidden=false
+        }
+        launcher.pauseTransfer={ [weak self] in self?.toggleDownloadPause() }; launcher.cancelTransfer={ [weak self] in self?.cancelDownload() }
+        launcher.approve={ [weak self] in self?.replacementAction?() }
+        launcher.dismissTransfer={ [weak self] in
+            guard let self else{return}
+            if self.launcher.transferScene == .replace {self.replacementAction=nil;self.downloaded?.cleanup();self.downloaded=nil;self.busy=false;self.setBusyControls(false)}
+            self.resultURL=nil;self.clearProgress()
+        }
+        launcher.openResult={ [weak self] in
+            guard let self,let url=self.resultURL else{return}
+            NSWorkspace.shared.openApplication(at:url,configuration:.init()) { _,error in
+                if let error {DispatchQueue.main.async{self.launcher.transferMessage=error.localizedDescription}}
+            }
+        }
+        launcher.revealResult={ [weak self] in if let url=self?.resultURL {NSWorkspace.shared.activateFileViewerSelecting([url])} }
         selectPage(0)
+    }
+    func stageArchive(_ url:URL)->Bool {
+        guard !busy,url.isFileURL,url.pathExtension.lowercased()=="ipa",
+          let r=try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),r.isRegularFile==true else{return false}
+        launcher.local=url;launcher.localSize=ByteCountFormatter.string(fromByteCount:Int64(r.fileSize ?? 0),countStyle:.file)
+        return true
     }
     func downloadPage() -> NSView {
         catalogSelector.target=self;catalogSelector.action=#selector(catalogSelectionChanged)
@@ -289,8 +296,16 @@ extension AppDelegate {
         pinTop(stack,in:view)
         return view
     }
+    func folded(_ title:String,_ body:NSView)->NSView {
+        let toggle=FoldControl(title:title,target:nil,action:nil);toggle.target=toggle;toggle.action=#selector(FoldControl.fold)
+        toggle.body=body;toggle.isBordered=false;toggle.alignment = .left;toggle.font = .systemFont(ofSize:13,weight:.semibold)
+        toggle.image=NSImage(systemSymbolName:"chevron.right",accessibilityDescription:nil);toggle.imagePosition = .imageLeading
+        let stack=vertical([toggle,body],spacing:8);body.isHidden=true
+        return stack
+    }
     func settingsPage() -> NSView {
-        let controller=OptionsWindowController(embedded:true,leadingView:profilesPanel(),additionalView:vertical([diagnosticsPanel(),updatesPanel()]),onReset:{ [weak self] in
+        let controller=OptionsWindowController(embedded:true,leadingView:folded("Compatibility profile",profilesPanel()),
+           additionalView:vertical([folded("Diagnostics",diagnosticsPanel()),folded("Installer updates",updatesPanel())]),onReset:{ [weak self] in
             InstallerUpdatePreferences.reset();self?.syncUpdatePreferences();self?.syncProfilesPanel()
         });optionsController=controller
         let view=controller.window!.contentView!
@@ -371,29 +386,22 @@ extension AppDelegate {
     @objc func tabChanged() {selectPage(tabs.selectedSegment)}
     @objc func navigationChanged(_ sender:NSButton) {selectPage(sender.tag)}
     func selectPage(_ index:Int) {
-        guard pages.indices.contains(index) else {return}
+        guard let destination=LaunchPage(rawValue:index) else {return}
+        launcher.page=destination
         tabs.selectedSegment=index
-        if index == 2 && !busy { syncProfilesPanel() }
-        pageIcon.drawDownloadArrow=index == 0
-        pageIcon.symbol=NSImage(systemSymbolName:["arrow.down.to.line","shippingbox.fill","gearshape.fill"][index],accessibilityDescription:nil)
-        for (n,button) in navigation.enumerated() {button.state=n == index ? .on : .off}
-        pageHeading.stringValue=["Install Fortnite","Use your own IPA","Settings"][index]
-        pageSubtitle.stringValue=["Choose a version. We’ll download it and take care of the installation.",
-            "Install from a file you already have on your Mac.",FnMacOptions.settingsExplanation][index]
-        destinationContainer.isHidden=index == 2;noticeContainer.isHidden=index == 2
-        for (n,page) in pages.enumerated() {page.isHidden=n != index}
+        if destination == .settings && !busy {syncProfilesPanel()}
     }
     @objc func refreshCatalogClicked() {refreshCatalog()}
     func refreshCatalog() {
         guard catalogRequest == nil,!busy else{return}
-        refreshButton.isEnabled=false;catalogStatus.stringValue="Refreshing IPA catalog…"
+        launcher.loading=true;launcher.catalogError=false;refreshButton.isEnabled=false;catalogStatus.stringValue="Refreshing IPA catalog…"
         let request=IPATransfer(maximum:1024*1024,progress:{_,_ in}) { [weak self] result in
-            guard let self else{return};self.catalogRequest=nil;self.refreshButton.isEnabled = !self.busy
+            guard let self else{return};self.catalogRequest=nil;self.launcher.loading=false;self.refreshButton.isEnabled = !self.busy
             do {
                 let temporary=try result.get();defer{temporary.cleanup()}
                 let entries=try IPAEntry.decode(Data(contentsOf:temporary.file))
                 let previous=self.selectedEntry?.name
-                self.catalog=entries;self.catalogVersion.stringValue=self.latestVersion(in:entries);self.catalogSelector.removeAllItems()
+                self.catalog=entries;self.launcher.entries=entries;self.catalogVersion.stringValue=self.latestVersion(in:entries);self.catalogSelector.removeAllItems()
                 for entry in entries {
                     self.catalogSelector.addItem(withTitle:entry.displayName)
                     self.catalogSelector.lastItem?.toolTip=entry.description
@@ -403,7 +411,7 @@ extension AppDelegate {
                 self.catalogStatus.stringValue="Choose a version below. Temporary downloads are deleted after installation."
                 self.catalogSelectionChanged()
             } catch {
-                self.catalogStatus.stringValue="Could not refresh the catalog. Check your connection and try Refresh."
+                self.launcher.catalogError=true;self.catalogStatus.stringValue="Could not refresh the catalog. Check your connection and try Refresh."
                 if self.catalog.isEmpty {self.catalogSelector.removeAllItems();self.catalogSelector.addItem(withTitle:"Catalog unavailable")}
             }
         }
@@ -419,71 +427,75 @@ extension AppDelegate {
         return catalog.indices.contains(index) ? catalog[index] : nil
     }
     @objc func catalogSelectionChanged() {
-        guard let entry=selectedEntry else {return}
+        guard let entry=selectedEntry else {return};launcher.selection=catalogSelector.indexOfSelectedItem
         let title=NSAttributedString(string:entry.displayName+"\n\n",attributes:[.font:NSFont.systemFont(ofSize:15,weight:.semibold),.foregroundColor:NSColor.labelColor])
         let text=NSMutableAttributedString(attributedString:title)
         text.append(NSAttributedString(string:entry.description,attributes:[.font:NSFont.systemFont(ofSize:13),.foregroundColor:NSColor.labelColor]))
         catalogDescription.textStorage?.setAttributedString(text);catalogDescription.scrollToBeginningOfDocument(nil)
     }
     func setBusyControls(_ value:Bool) {
+        launcher.busy=value
         choose.isEnabled = !value;drop.enabled = !value;outputButton.isEnabled = !value
         downloadButton.isEnabled = !value && !catalog.isEmpty;catalogSelector.isEnabled = !value && !catalog.isEmpty
         refreshButton.isEnabled = !value && catalogRequest == nil;updateButton.isEnabled = !value && !checkingUpdates
         profileSelector.isEnabled = !value; profileApplyButton.isEnabled = !value && !checkingUpdates; profileLocateButton?.isEnabled = !value
     }
     @objc func downloadSelected() {
-        guard !busy,let entry=selectedEntry else{return}
+        guard !busy,let entry=selectedEntry else{return};launcher.transferScene = .downloading;launcher.transferMessage=""
+        launcher.packageName=entry.displayName;launcher.fromCatalog=true
+        launcher.transferBytes=0;launcher.expectedBytes=0;launcher.bytesPerSecond=0;launcher.isPaused=false;launcher.isCancelling=false;pauseStarted=nil
         busy=true;isDownloading=true;cancelled=false;paused=false;transferStarted=Date();clearButton.isHidden=true
-        progressContainer.isHidden=false;transferBadge.textColor = .systemPurple
+        progressContainer.isHidden=false;launcher.hasProgress=true;transferBadge.textColor = .systemPurple
         setBusyControls(true);pauseButton.isHidden=false;cancelButton.isHidden=false
         pauseButton.isEnabled=true;cancelButton.isEnabled=true;pauseButton.title="Pause"
         transferTitle.stringValue=entry.displayName;transferBadge.stringValue="Downloading"
         progressBar.reset();transferDetail.stringValue="Connecting…"
         status.stringValue="Downloading to a private temporary folder…"
         download=IPATransfer(maximum:5*1024*1024*1024,progress:{[weak self] bytes,total in
-            guard let self,!self.cancelled else{return}
-            self.progressBar.setDownloadProgress(received:bytes,total:total)
-            let formatter=ByteCountFormatter();formatter.countStyle = .file
-            let amount=formatter.string(fromByteCount:bytes)
-            let rate=formatter.string(fromByteCount:Int64(Double(bytes)/max(1,Date().timeIntervalSince(self.transferStarted))))
-            if total > 0 {
-                let percent=self.progressBar.boundedValue
-                self.transferDetail.stringValue=amount+" / "+formatter.string(fromByteCount:total)+String(format:" • %.1f%% • ",percent)+rate+"/s"
-            } else {self.transferDetail.stringValue=amount+" downloaded • "+rate+"/s"}
+            self?.updateDownloadReadout(bytes,total)
         },completion:{[weak self] result in
             guard let self else{return};self.download=nil;self.isDownloading=false
             self.pauseButton.isHidden=true;self.cancelButton.isHidden=true
             self.busy=false;self.setBusyControls(false)
             switch result {
             case .success(let file):
-                guard !self.cancelled else{file.cleanup();self.finishProgress(success:false);return}
+                guard !self.cancelled else{file.cleanup();self.finishProgress(success:false);self.launcher.transferScene = .cancelled;self.launcher.transferMessage="The temporary download was removed.";return}
                 self.downloaded=file
                 if !self.start(file.file) {file.cleanup();self.downloaded=nil;self.finishProgress(success:false)}
             case .failure(let error):
                 self.finishProgress(success:false)
                 self.transferBadge.stringValue=self.cancelled ? "Cancelled" : "Failed"
                 self.transferDetail.stringValue=self.cancelled ? "Temporary download removed." : error.localizedDescription
-                self.status.stringValue=self.cancelled ? "Download cancelled." : "Download did not complete."
+                self.status.stringValue=self.cancelled ? "Download cancelled." : "Download did not complete.";self.launcher.transferScene=self.cancelled ? .cancelled : .failed;self.launcher.transferMessage=self.transferDetail.stringValue
             }
         })
-        download?.start(entry.downloadURL)
+        if let download {beginTransfer(download,entry.downloadURL)}
+    }
+    func updateDownloadReadout(_ bytes:Int64,_ total:Int64) {
+        guard isDownloading,!cancelled else{return}
+        launcher.transferBytes=max(0,bytes);launcher.expectedBytes=total
+        let elapsed=(pauseStarted ?? Date()).timeIntervalSince(transferStarted)
+        launcher.bytesPerSecond=Double(max(0,bytes))/max(0.15,elapsed)
     }
     @objc func toggleDownloadPause() {
-        guard isDownloading,!cancelled else{return};paused.toggle();download?.setPaused(paused);progressBar.setPaused(paused)
+        guard isDownloading,!cancelled else{return};paused.toggle();launcher.isPaused=paused
+        if paused {pauseStarted=Date()} else if let since=pauseStarted {transferStarted=transferStarted.addingTimeInterval(Date().timeIntervalSince(since));pauseStarted=nil}
+        download?.setPaused(paused);progressBar.setPaused(paused)
         pauseButton.title=paused ? "Resume" : "Pause";transferBadge.stringValue=paused ? "Paused" : "Downloading"
         transferBadge.textColor=paused ? .systemOrange : .systemPurple
     }
     @objc func cancelDownload() {
-        guard isDownloading else{return};cancelled=true;pauseButton.isEnabled=false;cancelButton.isEnabled=false
+        guard isDownloading,!cancelled else{return};cancelled=true;launcher.isCancelling=true;pauseButton.isEnabled=false;cancelButton.isEnabled=false
         transferBadge.stringValue="Cancelling…";download?.cancel()
     }
     func setInstallationState(_ title:String) {
-        setBusyControls(true);progressContainer.isHidden=false;clearButton.isHidden=true;transferBadge.textColor = .systemPurple
+        launcher.transferScene = .installing;launcher.transferMessage="Preparing the IPA…"
+        setBusyControls(true);progressContainer.isHidden=false;launcher.hasProgress=true;clearButton.isHidden=true;transferBadge.textColor = .systemPurple
         if downloaded == nil {transferTitle.stringValue=title}
         transferBadge.stringValue="Installing";progressBar.setPaused(false);progressBar.isIndeterminate=true;progressBar.startAnimation(nil)
         transferDetail.stringValue="Preparing the IPA…";pauseButton.isHidden=true;cancelButton.isHidden=true
     }
-    @objc func clearProgress() {guard !busy else{return};progressContainer.isHidden=true;window.contentView?.layoutSubtreeIfNeeded()}
+    @objc func clearProgress() {guard !busy else{return};launcher.hasProgress=false;progressContainer.isHidden=true;window.contentView?.layoutSubtreeIfNeeded()}
     func finishProgress(success:Bool) {
         clearButton.isHidden=false
         progressBar.stopAnimation(nil);progressBar.isIndeterminate=false;progressBar.doubleValue=success ? 100 : 0
@@ -493,7 +505,7 @@ extension AppDelegate {
         setBusyControls(false)
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool {
-        guard busy else{catalogRequest?.cancel();return true}
+        if replacementAction != nil {launcher.dismissTransfer();return true};guard busy else{catalogRequest?.cancel();return true}
         if isDownloading {
             let alert=NSAlert();alert.messageText="Cancel the download and close?"
             alert.informativeText="The temporary IPA will be removed."
@@ -503,8 +515,96 @@ extension AppDelegate {
         return false
     }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
-        if busy { _=windowShouldClose(window);return .terminateCancel }
+        if replacementAction != nil {launcher.dismissTransfer()};if busy { _=windowShouldClose(window);return .terminateCancel }
         catalogRequest?.cancel();downloaded?.cleanup();return .terminateNow
+    }
+    func checkLauncherLayout()->Bool {
+        guard let root=window.contentView else{return false}
+        let mock=URL(fileURLWithPath:NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString+".ipa")
+        do {try Data("fixture".utf8).write(to:mock)}catch{return false};defer{try? FileManager.default.removeItem(at:mock)}
+        guard !stageArchive(mock.deletingPathExtension()),stageArchive(mock),!busy,launcher.local==mock else{return false}
+        launcher.local=nil;launcher.loading=false
+        catalog=["Regular","Tweaked","KBM"].map { IPAEntry(name:"Fortnite-44.00.1_"+$0+".ipa",downloadURL:URL(string:"https://example.invalid/preview.ipa")!,description:"Preview build notes.") }
+        for e in catalog {catalogSelector.addItem(withTitle:e.displayName)}
+        launcher.entries=catalog;launcher.select(2)
+        guard selectedEntry?.name.contains("KBM")==true,launcher.selection==2 else{return false}
+        for size in [NSSize(width:600,height:360),NSSize(width:706,height:373)] {
+            window.setContentSize(size)
+            for i in [0,1,2,0] {
+                launcher.navigate(i);RunLoop.main.run(until:Date(timeIntervalSinceNow:0.27));root.layoutSubtreeIfNeeded()
+                guard launcher.page.rawValue==i else{return false}
+                if size.width==706,let n=CommandLine.arguments.firstIndex(of:"--save-cover"),CommandLine.arguments.indices.contains(n+1),
+                   let rep=root.bitmapImageRepForCachingDisplay(in:root.bounds) {
+                    root.cacheDisplay(in:root.bounds,to:rep)
+                    let base=URL(fileURLWithPath:CommandLine.arguments[n+1])
+                    do {try rep.representation(using:.png,properties:[:])?.write(to:base.deletingLastPathComponent().appendingPathComponent(["Install.png","Import.png","Settings.png"][i]))}catch{return false}
+                }
+            }
+        }
+        guard let rail=root.subviews.first as? NSHostingView<InstallerWindowBackdrop>,rail.frame.equalTo(root.bounds),
+              let chromeHost,chromeHost.bounds.height+16<rail.bounds.height,window.titleVisibility == .visible,
+              window.standardWindowButton(.closeButton)?.isHidden == false,let frameView=root.superview else{return false}
+        func header(_ v:NSView)->NSButton? {
+            if v.identifier?.rawValue=="installer.buildNotes.toggle" {return v as? NSButton}
+            for c in v.subviews {if let h=header(c){return h}};return nil
+        }
+        guard let h=header(root),h.bounds.width>window.frame.width*0.8,h.bounds.height>=44 else{return false}
+        for x in [4.0,h.bounds.midX,h.bounds.width-4] {
+            guard let parent=h.superview,h.hitTest(h.convert(NSPoint(x:x,y:h.bounds.midY),to:parent)) === h else{return false}
+            let before=launcher.notesExpanded;h.performClick(nil)
+            guard launcher.notesExpanded != before else{return false}
+        }
+        RunLoop.main.run(until:Date(timeIntervalSinceNow:0.26))
+        if let n=CommandLine.arguments.firstIndex(of:"--save-frame"),CommandLine.arguments.indices.contains(n+1) {
+            frameView.layoutSubtreeIfNeeded();window.displayIfNeeded()
+            guard let rep=frameView.bitmapImageRepForCachingDisplay(in:frameView.bounds) else{return false}
+            frameView.cacheDisplay(in:frameView.bounds,to:rep)
+            do {try rep.representation(using:.png,properties:[:])?.write(to:URL(fileURLWithPath:CommandLine.arguments[n+1]))}catch{return false}
+        }
+        guard let proxy=window.standardWindowButton(.documentIconButton),proxy.image != nil,!proxy.isHidden else{return false}
+        var requests=0
+        beginTransfer={ _,_ in requests+=1 }
+        launcher.install()
+        guard requests==1,launcher.hasProgress,launcher.transferScene == .downloading,window.attachedSheet==nil else{return false}
+        guard launcher.fraction==nil,launcher.packageName==catalog[2].displayName else{return false}
+        updateDownloadReadout(250,0);guard launcher.fraction==nil,launcher.transferBytes==250 else{return false}
+        transferStarted=Date(timeIntervalSinceNow:-96)
+        updateDownloadReadout(960_000_000,1_500_000_000)
+        guard launcher.fraction==0.64,launcher.bytesPerSecond>0 else{return false}
+        launcher.pauseTransfer();guard launcher.isPaused else{return false}
+        launcher.pauseTransfer();guard !launcher.isPaused else{return false}
+        print("PASS: unknown size, measured byte fraction, speed, pause and resume state (simulated transfer)")
+        RunLoop.main.run(until:Date(timeIntervalSinceNow:0.3))
+        if let n=CommandLine.arguments.firstIndex(of:"--save-transfer"),CommandLine.arguments.indices.contains(n+1) {
+            frameView.layoutSubtreeIfNeeded()
+            guard let rep=frameView.bitmapImageRepForCachingDisplay(in:frameView.bounds) else{return false}
+            frameView.cacheDisplay(in:frameView.bounds,to:rep)
+            do {try rep.representation(using:.png,properties:[:])?.write(to:URL(fileURLWithPath:CommandLine.arguments[n+1]))}catch{return false}
+        }
+        download=nil;isDownloading=false;busy=false;setBusyControls(false)
+        setInstallationState("Fixture");guard launcher.transferScene == .installing else{return false}
+        finishProgress(success:true)
+        finished(Installation(app:mock,launcher:nil,folder:mock.deletingLastPathComponent(),signature:.init(status:0,log:""),platforms:[]))
+        guard launcher.transferScene == .complete,window.attachedSheet==nil else{return false}
+        launcher.dismissTransfer();guard !launcher.hasProgress else{return false}
+        let previousOutput=outputURL
+        let fixture=mock.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        let contents=fixture.appendingPathComponent("Fortnite.app/Contents")
+        defer{outputURL=previousOutput;try? FileManager.default.removeItem(at:fixture)}
+        do {
+            try FileManager.default.createDirectory(at:contents,withIntermediateDirectories:true)
+            try PropertyListSerialization.data(fromPropertyList:["CFBundleIdentifier":"local.fnmacinstaller.fortnite"],format:.xml,options:0)
+                .write(to:contents.appendingPathComponent("Info.plist"))
+        } catch{return false}
+        outputURL=fixture
+        guard start(mock),launcher.transferScene == .replace, replacementAction != nil,window.attachedSheet==nil else{return false}
+        launcher.dismissTransfer()
+        guard !busy,replacementAction==nil,!launcher.hasProgress,FileManager.default.fileExists(atPath:contents.path) else{return false}
+        print("PASS: existing install requires explicit confirmation; cancelling returns without replacing files")
+        print("PASS: title icon; click opens dedicated transfer page; install, completion and Done; simulated input, no network/install")
+        print("PASS: shared full-window backdrop; 44pt build notes header toggles, left/center/right hit targets")
+        print("PASS: three peer tabs, selection, local IPA staged without installing, 600 and 706 pt windows")
+        return true
     }
     func checkInterface() -> Bool {
         var okay=true

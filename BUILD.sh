@@ -16,6 +16,7 @@ cp Resources/Fortnite-Info.plist "$GAME/Contents/Info.plist"
 mkdir -p "$APP/Contents/Resources/ThirdPartyNotices"
 cp THIRD_PARTY_NOTICES/FnMacAssistant.txt "$APP/Contents/Resources/ThirdPartyNotices/"
 cp Assets/fnmaclogo.png "$APP/Contents/Resources/fnmaclogo.png"
+cp Assets/Run.jpg Assets/Launcher.jpg Assets/Hammer.jpg "$APP/Contents/Resources/"
 cp Assets/UpdatePublicKey.bin "$APP/Contents/Resources/UpdatePublicKey.bin"
 cp Assets/UpdatePublicKey.bin "$GAME/Contents/Resources/UpdatePublicKey.bin"
 make_icon() {

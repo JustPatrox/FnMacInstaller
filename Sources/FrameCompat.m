@@ -13,8 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Temporary 1.6.1–1.6.4 profiles restore their shared unconditional drawable refresh
-// policy. Keep current bounded/background diagnostics and session components.
+// Temporary 1.6.1–1.6.4 profiles retain unconditional drawable refresh on window events.
+// An unchanged window at a periodic chrome check is not a window event.
 // Read once before the first UI callback; no per-frame environment lookups.
 static BOOL legacyWindowRefresh;
 
@@ -199,7 +199,9 @@ static void configureWindows(void) {
                 [window standardWindowButton:NSWindowMiniaturizeButton].hidden,
                 [window standardWindowButton:NSWindowZoomButton].hidden]);
         }
-        if (chromeChanged || legacyWindowRefresh) scheduleDrawableRefresh(NO);
+        // Older profiles still force layout on real resize/backing events. The
+        // periodic chrome poll itself must never reconstruct an unchanged surface.
+        if (chromeChanged) scheduleDrawableRefresh(NO);
         // Resize increments and aspect ratios are mutually exclusive in AppKit.
         // Clear both frame/content ratio constraints without replacing the delegate.
         // Preserve the scene delegate and all functional window style flags.

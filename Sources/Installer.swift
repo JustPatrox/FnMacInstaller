@@ -389,7 +389,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.0.2 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.0.3 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -554,6 +554,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     let pageHeading = NSTextField(labelWithString:"Install Fortnite")
     let pageSubtitle = NSTextField(wrappingLabelWithString:"Choose a version. We’ll download it and take care of the installation.")
     var navigation:[NSButton]=[]
+    let launcher=LaunchModel()
     let chromeState=InstallerChromeState()
     var chromeHost:NSView?
     var chromeMainPane:NSView?
@@ -579,6 +580,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     var catalog:[IPAEntry]=[]
     var catalogRequest:IPATransfer?
     var download:IPATransfer?
+    var replacementAction:(()->Void)?
+    var resultURL:URL?
+    var pauseStarted:Date?
+    var beginTransfer:(IPATransfer,URL)->Void={ $0.start($1) }
     var downloaded:TemporaryIPA?
     var paused=false
     var cancelled=false
@@ -651,11 +656,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         }
         buildInterface()
         if CommandLine.arguments.contains("--ui-layout-check") {
-            exit(checkInterface() ? 0 : 2)
+            exit(checkLauncherLayout() ? 0 : 2)
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
-        if let pending { selectPage(1); _ = start(pending); self.pending=nil }
+        if let pending { selectPage(1); _ = stageArchive(pending); self.pending=nil }
         if CommandLine.arguments.contains("--preview-options") { selectPage(2) }
         if !CommandLine.arguments.contains("--skip-updates") {
             refreshCatalog()
@@ -740,7 +745,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard urls.count == 1, let file = urls.first else { return }
-        if window == nil { pending = file } else { selectPage(1); _ = start(file) }
+        if window == nil { pending = file } else { selectPage(1); _ = stageArchive(file) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !busy }
@@ -751,9 +756,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [UTType(filenameExtension: "ipa") ?? .data]
-        panel.prompt = "Install"
+        panel.prompt = "Choose IPA"
         panel.beginSheetModal(for: window) { result in
-            if result == .OK, let file = panel.url { _ = self.start(file) }
+            if result == .OK, let file = panel.url { _ = self.stageArchive(file) }
         }
     }
 
@@ -770,7 +775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         panel.directoryURL = outputURL
         panel.beginSheetModal(for: window) { result in
             if result == .OK, let url = panel.url {
-                self.outputURL = url.standardizedFileURL
+                self.outputURL = url.standardizedFileURL; self.launcher.destination=self.outputURL.path
                 self.outputLabel.stringValue = self.installLocationText(self.outputURL)
                 self.outputLabel.toolTip = self.outputURL.path
                 UserDefaults.standard.set(self.outputURL.path, forKey: "OutputDirectory")
@@ -780,22 +785,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     func start(_ file: URL) -> Bool {
         guard !busy else { return false }
+        if downloaded == nil {launcher.fromCatalog=false;launcher.packageName=file.deletingPathExtension().lastPathComponent.replacingOccurrences(of:"_",with:" ")}
         let replacement: InstallIdentity?
         do {
             let target = outputURL.appendingPathComponent("Fortnite.app",isDirectory:true)
             replacement = try InstallTransaction.existing(at:target)
             if replacement != nil {
                 try InstallTransaction.ensureClosed(target)
-                let prompt = NSAlert()
-                prompt.messageText = "Replace Fortnite?"
-                prompt.informativeText = "An installation already exists at \(target.path). Replace it with the prepared IPA? The existing app is restored if installation fails. Game download folders, preferences and keychain items are not deleted. A changed game signature may require signing in again."
-                prompt.addButton(withTitle:"Replace")
-                prompt.addButton(withTitle:"Cancel")
-                prompt.buttons[0].keyEquivalent = ""
-                prompt.buttons[1].keyEquivalent = "\u{1b}"
-                guard prompt.runModal() == .alertFirstButtonReturn else { return false }
+                busy=true;setBusyControls(true)
+                launcher.transferScene = .replace;launcher.hasProgress=true
+                launcher.transferMessage="Fortnite is already installed at "+target.path+". Replace this copy? Game downloads and preferences are kept. You may need to sign in again."
+                replacementAction={ [weak self] in
+                    guard let self else{return};self.replacementAction=nil
+                    self.performInstall(file,replacement:replacement)
+                }
+                return true
             }
-        } catch { alert("Installation not started",error.localizedDescription);return false }
+        } catch { showTransferError(error.localizedDescription);return false }
+        performInstall(file,replacement:replacement)
+        return true
+    }
+    private func performInstall(_ file:URL,replacement:InstallIdentity?) {
         busy = true
         setInstallationState(file.deletingPathExtension().lastPathComponent.replacingOccurrences(of:"_",with:" ").replacingOccurrences(of:"-",with:" "))
         choose.isEnabled = false
@@ -808,7 +818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
                 try Installer.extract(file, to: selectedOutput, patch: true, replacement:replacement, allowUntested:allowUntested) { message in
-                    DispatchQueue.main.async { self.status.stringValue = message; self.transferDetail.stringValue = message }
+                    DispatchQueue.main.async { self.status.stringValue = message; self.transferDetail.stringValue = message;self.launcher.transferMessage=message }
                 }
             }
             DispatchQueue.main.async {
@@ -824,37 +834,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
                 case .success(let extraction): self.finished(extraction)
                 case .failure(let error):
                     self.status.stringValue = "Installation did not complete."
-                    self.alert("Installation failed", error.localizedDescription)
+                    self.showTransferError(error.localizedDescription)
                 }
             }
         }
-        return true
     }
-
+    func showTransferError(_ message:String) {
+        launcher.transferMessage=message;launcher.transferScene = .failed;launcher.hasProgress=true
+    }
     func finished(_ install: Installation) {
         status.stringValue = "Installed: " + install.app.lastPathComponent
-        let a = NSAlert()
-        a.messageText = "Installation complete"
-        a.informativeText = "Saved to " + install.app.path +
-            "\n\nMemory, landscape, playback audio and UDP networking fixes are included. Local signatures verified." +
-            (install.experimental ? "\n\nExperimental build: structural checks passed, but game/runtime compatibility has not been validated." : "") +
-            "\n\nOpen Fortnite.app directly, or search for Fortnite in Spotlight."
-        a.addButton(withTitle: "Open")
-        a.addButton(withTitle: "Open Folder")
-        let done = a.addButton(withTitle: "Done")
-        done.keyEquivalent = "\u{1b}"
-        a.buttons.first?.keyEquivalent = ""
-        a.beginSheetModal(for: window) { choice in
-            if choice == .alertFirstButtonReturn {
-                let config = NSWorkspace.OpenConfiguration()
-                config.activates = true
-                NSWorkspace.shared.openApplication(at: install.app, configuration: config) { _, error in
-                    if let error { DispatchQueue.main.async { self.alert("Could not open Fortnite", error.localizedDescription) } }
-                }
-            } else if choice == .alertSecondButtonReturn {
-                NSWorkspace.shared.activateFileViewerSelecting([install.app])
-            }
-        }
+        resultURL=install.app
+        launcher.transferScene = .complete;launcher.hasProgress=true
+        launcher.transferMessage="Saved to "+install.app.path+(install.experimental ? "\nExperimental build: compatibility has not been validated." : "")
     }
 
     func alert(_ title: String, _ message: String) {

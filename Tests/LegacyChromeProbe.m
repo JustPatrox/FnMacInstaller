@@ -14,7 +14,9 @@ int main(void){@autoreleasepool{
  check(w.titlebarAppearsTransparent==!native,"PROFILE_TITLE_BACKGROUND_POLICY");
  check(w.titleVisibility==NSWindowTitleVisible && ![w standardWindowButton:NSWindowCloseButton].hidden,"PROFILE_NATIVE_BUTTONS_VISIBLE");
  [w standardWindowButton:NSWindowCloseButton].hidden=YES;
- check(![w standardWindowButton:NSWindowCloseButton].hidden,"PROFILE_BUTTON_HIDE_IS_REPAIRED");
+ // Chrome repair is coalesced at the next run-loop turn, outside the foreign setter.
+ [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+ check(![w standardWindowButton:NSWindowCloseButton].hidden,"PROFILE_BUTTON_HIDE_REPAIRED_AFTER_BURST");
  FnMacConfigureTitleBar(w,NO);
  check((w.styleMask&NSWindowStyleMaskFullSizeContentView)!=0 && w.titlebarAppearsTransparent,"PROFILE_TITLEBAR_OFF_CONTENT_FULLSIZE");
  check([w standardWindowButton:NSWindowCloseButton].hidden,"PROFILE_TITLEBAR_OFF_BUTTONS_HIDDEN");

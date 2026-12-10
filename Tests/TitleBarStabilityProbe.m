@@ -15,6 +15,11 @@ static void check(BOOL value, const char *name) {
     printf("%s=%s\n", name, value ? "PASS" : "FAIL");
     if (!value) exit(1);
 }
+static void settleChrome(void) {
+    // Foreign setter bursts are coalesced on the next main run-loop turn. Explicit
+    // option changes remain synchronous; final controls must still be usable.
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
+}
 static NSWindow *makeWindow(void) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,800,600)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
@@ -47,14 +52,16 @@ int main(void) { @autoreleasepool {
         [window standardWindowButton:NSWindowCloseButton].superview.hidden = YES;
         for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)])
             [window standardWindowButton:kind.unsignedIntegerValue].hidden = YES;
+        settleChrome();
         stable = stable && usable(window);
     }
-    check(stable, "EXTERNAL_HIDE_BLOCKED_SYNCHRONOUSLY_100_CYCLES");
+    check(stable, "EXTERNAL_HIDE_RECOVERED_AFTER_BURST_100_CYCLES");
     check(NSEqualRects(before, window.frame), "NO_WINDOW_FRAME_OSCILLATION");
     check(window.titleVisibility == NSWindowTitleVisible && window.titlebarAppearsTransparent &&
           (window.styleMask & NSWindowStyleMaskFullSizeContentView), "OVERLAY_CHROME_POLICY_STABLE");
     FnMacConfigureTitleBar(window, NO);
     [window standardWindowButton:NSWindowCloseButton].hidden = NO;
+    settleChrome();
     check([window standardWindowButton:NSWindowCloseButton].hidden, "OFF_POLICY_STAYS_OFF");
     FnMacConfigureTitleBar(window, YES);
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;

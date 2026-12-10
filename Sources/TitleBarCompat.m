@@ -20,10 +20,12 @@ static char policyKey, observationContext;
 @interface FnMacTitleBarPolicy : NSObject
 @property(nonatomic, weak) NSWindow *window;
 @property(nonatomic) BOOL visible, applying, transitioning;
+@property(nonatomic) BOOL applyPending;
 @property(nonatomic, strong) NSMutableArray<NSView *> *views;
 @property(nonatomic, strong) NSMutableArray *tokens;
 - (instancetype)initWithWindow:(NSWindow *)window;
 - (BOOL)apply;
+- (void)enqueueApply;
 @end
 
 @implementation FnMacTitleBarPolicy
@@ -33,7 +35,7 @@ static char policyKey, observationContext;
     _views = NSMutableArray.new;
     _tokens = NSMutableArray.new;
     for (NSString *key in @[@"styleMask", @"titleVisibility", @"titlebarAppearsTransparent"])
-        [window addObserver:self forKeyPath:key options:0 context:&observationContext];
+        [window addObserver:self forKeyPath:key options:NSKeyValueObservingOptionOld|NSKeyValueObservingOptionNew context:&observationContext];
     __weak FnMacTitleBarPolicy *weakSelf = self;
     for (NSNotificationName name in @[NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification,
             NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification]) {
@@ -61,12 +63,26 @@ static char policyKey, observationContext;
         [super observeValueForKeyPath:key ofObject:object change:change context:context];
         return;
     }
-    if (self.applying || self.transitioning) return;
-    if (NSThread.isMainThread) [self apply];
-    else {
-        __weak FnMacTitleBarPolicy *weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf apply]; });
+    if (NSThread.isMainThread && (self.applying || self.transitioning)) return;
+    id oldValue = change[NSKeyValueChangeOldKey], newValue = change[NSKeyValueChangeNewKey];
+    if (oldValue && newValue && [oldValue isEqual:newValue]) return;
+    // KBM may rewrite several window/control properties in one update. Repair
+    // once after the burst, not synchronously inside every foreign setter.
+    [self enqueueApply];
+}
+- (void)enqueueApply {
+    @synchronized(self) {
+        if (self.applyPending) return;
+        self.applyPending = YES;
     }
+    __weak FnMacTitleBarPolicy *weakSelf = self;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        FnMacTitleBarPolicy *policy = weakSelf;
+        if (!policy) return;
+        @synchronized(policy) { policy.applyPending = NO; }
+        [policy apply];
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 - (BOOL)apply {
     NSWindow *window = self.window;
@@ -110,7 +126,7 @@ static char policyKey, observationContext;
         [self.views removeObjectIdenticalTo:old];
     }
     for (NSView *view in current) if (![self.views containsObject:view]) {
-        [view addObserver:self forKeyPath:@"hidden" options:0 context:&observationContext];
+        [view addObserver:self forKeyPath:@"hidden" options:NSKeyValueObservingOptionOld|NSKeyValueObservingOptionNew context:&observationContext];
         [self.views addObject:view];
     }
     } @finally { self.applying = NO; }
