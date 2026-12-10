@@ -98,17 +98,6 @@ NSInteger FnMacPrepareFramePacing(NSURL *url, NSError **error) {
     if(!ok){pacingError(error,16);return -1;}return 1;
 }
 BOOL FnMacFramePacingEnabled(NSString *identifier, const char *option) {
-    return [identifier isEqualToString:@"com.epicgames.FortniteGame"] && !(option && !strcmp(option,"0"));
-}
-__attribute__((constructor)) static void prepareGameFramePacing(void) {
-    @autoreleasepool {
-        // KBM may override NSBundle.bundleIdentifier. Use the executable's
-        // adjacent on-disk Info.plist, just like the other compatibility adapters.
-        if(!FnMacIsCompatibilityProcess() || !FnMacFramePacingEnabled(@"com.epicgames.FortniteGame",getenv("FNMAC_FRAME_PACING")))return;
-        NSURL *url=[NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FortniteGame/Saved/Config/IOS/GameUserSettings.ini"]];
-        NSError *error=nil;NSInteger result=FnMacPrepareFramePacing(url,&error);
-        NSLog(@"FNFRAMEPACING configuration=%@",result<0?@"deferred":result?@"updated":@"unchanged");
-        // No polling or writes while the game is running. A new profile uses
-        // the game's own initial defaults and is prepared on its next launch.
-    }
+    (void)identifier;(void)option;
+    return NO;
 }

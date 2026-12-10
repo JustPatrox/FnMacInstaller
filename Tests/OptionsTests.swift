@@ -16,14 +16,15 @@ check(unavailable === store && suiteCalls == 1,"UNAVAILABLE_SUITE_NO_STARTUP_CRA
 let other=FnMacOptions.preferenceStore(named:"valid.suite",applicationID:"test.app",standard:store,makeSuite:{_ in legacy})
 check(other === legacy,"OTHER_APP_SHARED_SUITE_PRESERVED")
 let definition=FnMacOptions.definitions.first{$0.key == FnMacOptions.titleBarKey}!
-let pacing=FnMacOptions.definitions.first{$0.key == FnMacOptions.framePacingKey}!
+check(!FnMacOptions.definitions.contains{$0.key == FnMacOptions.framePacingKey},"VSYNC_CHECKBOX_REMOVED")
 let untested=FnMacOptions.definitions.first{$0.key == FnMacOptions.untestedIPAKey}!
 check(!FnMacOptions.value(untested,in:store),"UNTESTED_IPA_DEFAULT_OFF")
 check(!FnMacOptions.launchEnvironment(in:store).keys.contains("FNMAC_ALLOW_UNTESTED"),"INSTALLER_OPTION_NOT_FORWARDED_TO_GAME")
-check(FnMacOptions.value(pacing,in:store),"PACING_OPTION_DEFAULT_ON")
-check(FnMacOptions.launchEnvironment(in:store)["FNMAC_FRAME_PACING"] == "1","PACING_DEFAULT_FORWARDED_TO_GAME")
+check(FnMacOptions.launchEnvironment(in:store)["FNMAC_FRAME_PACING"] == "0","GAME_VSYNC_NOT_FORCED_BY_DEFAULT")
+store.set(true,forKey:FnMacOptions.framePacingKey)
+check(FnMacOptions.launchEnvironment(in:store)["FNMAC_FRAME_PACING"] == "0","OLD_ENABLED_PREFERENCE_IGNORED")
 store.set(false,forKey:FnMacOptions.framePacingKey)
-check(FnMacOptions.launchEnvironment(in:store)["FNMAC_FRAME_PACING"] == "0","PACING_DISABLED_FORWARDED_TO_GAME")
+check(FnMacOptions.launchEnvironment(in:store)["FNMAC_FRAME_PACING"] == "0","OLD_DISABLED_PREFERENCE_IGNORED")
 store.removeObject(forKey:FnMacOptions.framePacingKey)
 check(FnMacOptions.value(definition,in:store),"TITLEBAR_DEFAULT_ON")
 check(FnMacOptions.gameArguments(launchArguments:[]).isEmpty,"BORDERLESS_NOT_FORCED_WITHOUT_CHOICE")

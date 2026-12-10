@@ -396,6 +396,7 @@ extension AppDelegate {
     @objc func refreshCatalogClicked() {refreshCatalog()}
     func refreshCatalog() {
         guard catalogRequest == nil,!busy else{return}
+        DispatchQueue.global(qos:.utility).async {_ = SupportedBuilds.refresh(force:true)}
         launcher.loading=true;launcher.catalogError=false;refreshButton.isEnabled=false;catalogStatus.stringValue="Refreshing IPA catalog…"
         let request=IPATransfer(maximum:1024*1024,progress:{_,_ in}) { [weak self] result in
             guard let self else{return};self.catalogRequest=nil;self.launcher.loading=false;self.refreshButton.isEnabled = !self.busy

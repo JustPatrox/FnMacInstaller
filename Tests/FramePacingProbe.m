@@ -10,7 +10,8 @@ int main(int argc,const char **argv){@autoreleasepool{
   printf("FRAME_PACING_%s\n",r<0?"FAILED":r?"UPDATED":"UNCHANGED");return r<0?1:0;
  }
  NSString *section=@"[/Script/FortniteGame.FortGameUserSettings]\n";
- check(FnMacFramePacingEnabled(@"com.epicgames.FortniteGame",NULL),"PACING_OLDER_LAUNCHER_DEFAULT_ON");
+ check(!FnMacFramePacingEnabled(@"com.epicgames.FortniteGame",NULL),"PACING_OLDER_LAUNCHER_NO_LONGER_FORCES_VSYNC");
+ check(!FnMacFramePacingEnabled(@"com.epicgames.FortniteGame","1"),"PACING_OLD_EXPLICIT_ENABLE_IGNORED");
  check(!FnMacFramePacingEnabled(@"com.epicgames.FortniteGame","0"),"PACING_EXPLICIT_OPT_OUT");
  check(!FnMacFramePacingEnabled(@"test.fixture","1"),"PACING_OTHER_PROCESSES_UNCHANGED");
  NSString *input=[section stringByAppendingString:@"bUseVSync=False\nFrontendFrameRateLimit=120\nFrameRateLimit=144.000000\nsg.TextureQuality=3\n[Other]\nbUseVSync=False\n"];

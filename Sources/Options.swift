@@ -18,7 +18,7 @@ enum FnMacCompatibilityProfile: String, CaseIterable {
     }
     var detail: String {
         switch self {
-        case .recommended: return "Adds the latest compatibility improvements and configurable frame pacing."
+        case .recommended: return "Adds the latest compatibility improvements."
         case .classic: return "Adds the core Mac compatibility feature set."
         case .legacy161: return "Adds the 1.6.1-style window refresh and native title-bar method for temporary testing."
         case .legacy162: return "Adds the 1.6.2-style window refresh and native title-bar method for temporary testing."
@@ -44,18 +44,19 @@ enum FnMacCompatibilityProfile: String, CaseIterable {
     static func select(_ profile: Self, in store: UserDefaults) {
         store.set(profile.rawValue, forKey: key); store.synchronize()
     }
-    func environment(framePacing: Bool) -> [String: String] {
+    func environment(framePacing _: Bool) -> [String: String] {
         ["FNMAC_COMPATIBILITY_PROFILE": rawValue,
          "FNMAC_CONTINUE_RUN": movieFallback ? "1" : "0",
          "FNMAC_WINDOW_REFRESH_POLICY": historicalWindowVersion ?? "current",
          "FNMAC_TITLEBAR_POLICY": legacyNativeTitleBar ? "legacy-native" : "overlay",
-         "FNMAC_FRAME_PACING": self == .recommended && framePacing ? "1" : "0"]
+         "FNMAC_FRAME_PACING": "0"]
     }
 }
 
 enum FnMacOptions {
     static let domain = "local.fnmacinstaller.options"
     static let titleBarKey = "ShowFortniteTitleBar"
+    static let unfocusedKey = "KeepRunningWhenUnfocused"
     static let discordRPCKey = "DiscordRichPresenceEnabled"
     static let framePacingKey = "RecommendedFramePacingEnabled"
     static let untestedIPAKey = "AllowUntestedFortniteIPAs"
@@ -89,12 +90,12 @@ enum FnMacOptions {
         Definition(key: titleBarKey, section: "Fortnite Window",
         title: "Show macOS title bar and window buttons",
         detail: "Control the title and red, yellow and green buttons. Modern profiles overlay them; temporary 1.6.1/1.6.2 use their original reserved title area. Off hides them.", defaultValue: true),
+        Definition(key: unfocusedKey, section: "Fortnite Window",
+        title: "Keep running when switching apps in fullscreen",
+        detail: "Keep the game running when another app or Space is in front. The cursor and keyboard remain with the active app. Hiding, minimizing, locking and system sleep retain normal behavior. Requires reopening Fortnite.", defaultValue: true),
         Definition(key: discordRPCKey, section: "Discord",
         title: "Enable Discord Rich Presence",
-        detail: "Show your current game mode and lobby or match status in Discord while Fortnite is running.", defaultValue: true),
-        Definition(key: framePacingKey, section: "Performance",
-        title: "Use recommended frame pacing (VSync)",
-        detail: "In the Recommended profile, apply VSync at startup and cap lobby rendering at 60 FPS. Graphics and your match FPS setting stay unchanged; VSync can limit presentation to your display refresh rate. Off stops applying these settings.", defaultValue: true)]
+        detail: "Show your current game mode and lobby or match status in Discord while Fortnite is running.", defaultValue: true)]
     static func prepareDefaults(in store:UserDefaults, legacy:UserDefaults?) {
         var changed=false
         for definition in definitions where store.object(forKey:definition.key) as? Bool == nil {
@@ -127,8 +128,7 @@ enum FnMacOptions {
         launchEnvironment(in: defaults)
     }
     static func launchEnvironment(in store:UserDefaults) -> [String:String] {
-        var environment = FnMacCompatibilityProfile.selected(in: store).environment(
-            framePacing: value(definitions.first{$0.key == framePacingKey}!, in: store))
+        var environment = FnMacCompatibilityProfile.selected(in: store).environment(framePacing:false)
         environment["FNMAC_SHOW_TITLEBAR"] = value(definitions.first{$0.key == titleBarKey}!, in: store) ? "1" : "0"
         return environment
     }

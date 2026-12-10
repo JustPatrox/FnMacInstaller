@@ -5,11 +5,23 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.1**, internal build **48**.
+Working version: **2.1.2**, internal build **49**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.2
+
+Version **2.1.2**, internal build **49**.
+
+- Tested IPA identities are now fetched from the repository's signed `TestedIPAs/registry.json`, with an immutable signature URL for each revision. Both installer update keys are accepted. Refresh runs off the UI thread on catalog refresh and before installation; it never downloads or runs game code.
+- A verified bundled seed and a re-verified last-good cache provide offline fallback. Exact game-version/SHA-256 pairs remain mandatory unless the user opts into experimental installation. Invalid, tampered, oversized, older or reused revisions do not broaden acceptance. Structural checks and the unique memory-constant search remain in place.
+- The updated catalog KBM 44.00.1 executable (`41587351ec7fe91b5fb3233044e7b071667d49b4c1453fd3b2c705f7009cccbd`) was checked against the catalog archive CRC, app identity and version, and the existing structural/unique-location preparation path on a copy. This is installer-preparation validation, not a claim of gameplay testing on every Mac.
+- After installing this version once, new tested hashes can be delivered by a signed registry-only repository change without changing the installer version or publishing an installer release. See [Tested IPAs](TestedIPAs/README.md).
+- Adds **Keep running when switching apps in fullscreen**, enabled by default. The frame adapter balances game-delegate app/scene focus-loss callbacks without spoofing AppKit focus or capturing background input. Hiding, minimizing, user-session deactivation and system sleep retain their normal paths; the background activity allows idle system sleep. Synthetic lifecycle tests pass; a live fullscreen game-switch test is still required before treating this as a confirmed gameplay fix.
+- Removes the installer VSync/frame-pacing checkbox and automatic startup INI changes. Legacy enabled preferences and launcher flags no longer force VSync or a lobby FPS cap. Change these settings inside Fortnite; the installer does not undo your current in-game choice.
+- No running game is restarted or modified automatically by this installer release.
 
 ## 2.1.1
 
@@ -394,13 +406,13 @@ The installer now packages the tested read-only fallback for the three BrightCal
 The window adapter skips redundant drawable rebuilds and moves bounded resize-log file writes off the main thread. The movie adapter avoids constructing unrelated movie paths for ordinary file misses, while preserving the tested Continue Run fallback. No graphics-quality or FPS cap is applied. These optimizations are not a confirmed fix for the prolonged stutters reported on some M2 Macs. Existing game downloads and session data are preserved.
 
 Performance settings (1.6.8)
-Recommended frame pacing is on by default: VSync is enabled at startup and lobby rendering is capped at 60 FPS (lower existing lobby limits are preserved). The match FPS setting and graphics quality are not changed. VSync may limit presentation to the display refresh rate. Disable the option to stop enforcing these settings, then adjust them in Fortnite if desired. The original INI is backed up locally as .fnmac-pacing-v1.original. This addresses measured uneven presentation and excess frontend rendering; shader compilation, downloads and hardware limits can still cause stalls.
+From 2.1.2, VSync and lobby/match FPS settings belong to Fortnite. The installer no longer exposes a frame-pacing toggle or rewrites those settings at startup, including when an older launcher passes an enabled flag. Existing INI values are left unchanged. Earlier pacing backups are retained; the installer does not restore them over your current choice. Shader compilation, downloads and hardware limits can still cause stalls.
 
 ### Compatibility profiles
 
 Settings → **Compatibility Profile** switches the next-launch feature set without reinstalling the IPA or redownloading maps:
 
-- **Recommended (current)**: adds the latest compatibility improvements and configurable frame pacing.
+- **Recommended (current)**: adds the latest compatibility improvements.
 - **Classic (1.6.0-style)**: adds the core Mac compatibility feature set.
 - **1.6.1 (Temporary)**: adds the 1.6.1-style window refresh and native title-bar method.
 - **1.6.2 (Temporary)**: adds the 1.6.2-style window refresh and native title-bar method.

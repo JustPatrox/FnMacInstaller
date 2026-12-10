@@ -207,7 +207,82 @@ static BOOL titleBarVisible(NSString **source) {
     if (source) *source = origin;
     return visible;
 }
+
+static BOOL focusInterrupted;
+static id focusActivity;
+static const void *FocusStateKey=&FocusStateKey;
+static BOOL keepFullscreenRunning(void) {
+    NSString *override=NSProcessInfo.processInfo.environment[@"FNMAC_KEEP_RUNNING_UNFOCUSED"];
+    if([override isEqualToString:@"0"])return NO;
+    if(![override isEqualToString:@"1"]) {
+        CFPropertyListRef saved=CFPreferencesCopyAppValue(CFSTR("KeepRunningWhenUnfocused"),CFSTR("local.fnmacinstaller.options"));
+        BOOL enabled=!saved || CFGetTypeID(saved)!=CFBooleanGetTypeID() || CFBooleanGetValue((CFBooleanRef)saved);
+        if(saved)CFRelease(saved);
+        if(!enabled)return NO;
+    }
+    if(focusInterrupted || NSApp.hidden)return NO;
+    for(NSWindow *window in NSApp.windows) {
+        if(![window isKindOfClass:NSPanel.class] && !window.miniaturized &&
+           (window.styleMask & NSWindowStyleMaskFullScreen) &&
+           window.contentView.bounds.size.width>=300 && window.contentView.bounds.size.height>=250)return YES;
+    }
+    return NO;
+}
+static void updateFocusActivity(void) {
+    BOOL needed=!NSApp.active && keepFullscreenRunning();
+    if(needed && !focusActivity)focusActivity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"Keep Fortnite running while switching fullscreen apps"];
+    if(!needed && focusActivity) {[NSProcessInfo.processInfo endActivity:focusActivity];focusActivity=nil;}
+}
+static void installFocusDelegate(id delegate,BOOL scene) {
+    if(!delegate)return;
+    static NSMutableSet<NSString *> *installed;
+    if(!installed)installed=NSMutableSet.new;
+    NSArray<NSString *> *names=scene ? @[@"sceneWillResignActive:",@"sceneDidEnterBackground:",@"sceneWillEnterForeground:",@"sceneDidBecomeActive:"] :
+        @[@"applicationWillResignActive:",@"applicationDidEnterBackground:",@"applicationWillEnterForeground:",@"applicationDidBecomeActive:"];
+    Class cls=object_getClass(delegate);
+    for(NSUInteger i=0;i<names.count;i++) {
+        SEL selector=NSSelectorFromString(names[i]);
+        Method method=class_getInstanceMethod(cls,selector);
+        if(!method || method_getNumberOfArguments(method)!=3)continue;
+        char result[16]={0},argument[16]={0};method_getReturnType(method,result,sizeof(result));method_getArgumentType(method,2,argument,sizeof(argument));
+        if(result[0]!='v' || argument[0]!='@')continue;
+        NSString *identity=[NSString stringWithFormat:@"%p/%@",cls,names[i]];
+        if([installed containsObject:identity])continue;
+        IMP original=method_getImplementation(method);
+        NSUInteger bit=(scene?4:1)*(i==0 || i==3 ? 1:2);
+        BOOL leaving=i<2;
+        IMP replacement=imp_implementationWithBlock(^(id object,id appOrScene) {
+            NSMutableSet<NSNumber *> *state=objc_getAssociatedObject(object,FocusStateKey);
+            if(!state) {state=NSMutableSet.new;objc_setAssociatedObject(object,FocusStateKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+            if(leaving && keepFullscreenRunning()) {
+                [state addObject:@(bit)];updateFocusActivity();return;
+            }
+            if(!leaving && [state containsObject:@(bit)]) {
+                [state removeObject:@(bit)];updateFocusActivity();return;
+            }
+            if(leaving) {
+                [state removeObject:@(bit)];
+                if(i==1)[state removeObject:@(scene?4:1)];
+            }
+            ((void(*)(id,SEL,id))original)(object,selector,appOrScene);
+        });
+        if(!class_addMethod(cls,selector,replacement,method_getTypeEncoding(method)))method_setImplementation(method,replacement);
+        [installed addObject:identity];
+    }
+}
+static void installFocusCompatibility(void) {
+    Class cls=NSClassFromString(@"UIApplication");
+    SEL shared=sel_registerName("sharedApplication"),delegate=sel_registerName("delegate"),connected=sel_registerName("connectedScenes");
+    if(!cls || ![cls respondsToSelector:shared])return;
+    id app=((id(*)(id,SEL))objc_msgSend)(cls,shared);
+    if([app respondsToSelector:delegate])installFocusDelegate(((id(*)(id,SEL))objc_msgSend)(app,delegate),NO);
+    if([app respondsToSelector:connected])for(id scene in ((id(*)(id,SEL))objc_msgSend)(app,connected))
+        if([scene respondsToSelector:delegate])installFocusDelegate(((id(*)(id,SEL))objc_msgSend)(scene,delegate),YES);
+    updateFocusActivity();
+}
+
 static void configureWindows(void) {
+    installFocusCompatibility();
     configureApplicationMenu();
     for (NSWindow *window in [NSApplication sharedApplication].windows) {
         if ([window isKindOfClass:NSPanel.class] || !window.isVisible || window.contentView==nil) continue;
@@ -266,6 +341,16 @@ __attribute__((constructor)) static void loadFrameAdapter(void) {
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         installOrientationAdapter();
+        for(NSNotificationName name in @[NSApplicationDidBecomeActiveNotification,NSApplicationDidResignActiveNotification,NSApplicationDidHideNotification,NSApplicationDidUnhideNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){updateFocusActivity();}];
+        }
+        NSNotificationCenter *workspace=NSWorkspace.sharedWorkspace.notificationCenter;
+        for(NSNotificationName name in @[NSWorkspaceWillSleepNotification,NSWorkspaceSessionDidResignActiveNotification]) {
+            [workspace addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){focusInterrupted=YES;updateFocusActivity();}];
+        }
+        for(NSNotificationName name in @[NSWorkspaceDidWakeNotification,NSWorkspaceSessionDidBecomeActiveNotification]) {
+            [workspace addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){focusInterrupted=NO;updateFocusActivity();}];
+        }
         for(NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidEndLiveResizeNotification,
                 NSWindowDidChangeBackingPropertiesNotification, NSWindowDidEnterFullScreenNotification,
                 NSWindowDidExitFullScreenNotification]) {

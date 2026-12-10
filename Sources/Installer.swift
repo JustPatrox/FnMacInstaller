@@ -152,6 +152,8 @@ enum Installer {
 
         var validation: BuildValidationReceipt?
         if patch {
+            progress("Refreshing tested IPA list…")
+            _ = SupportedBuilds.refresh()
             validation = try Compatibility.patchKnownBuild(bundle, allowUntested:allowUntested)
             try Compatibility.prepare(bundle, scratch: scratch, validation:validation, optionalDylibs:optionalDylibs, progress:progress)
         }
@@ -255,7 +257,7 @@ enum Compatibility {
             throw fail("Choose an unprepared Fortnite IPA with a valid app identity and executable.")
         }
         guard SupportedBuilds.supportedVersions.contains(version) || allowUntested else {
-            throw fail("Fortnite \(version) has not been validated by this installer. Tested versions: \(SupportedBuilds.versionDescription). Update the installer, or enable Allow untested Fortnite IPAs (experimental) in Settings to try this build. Your existing installation was not changed.")
+            throw fail("Fortnite \(version) has not been validated by this installer. Tested versions: \(SupportedBuilds.versionDescription). Refresh the tested IPA list, or enable Allow untested Fortnite IPAs (experimental) in Settings to try this build. Your existing installation was not changed.")
         }
         guard ExperimentalIPA.validVersion(version) else { throw fail("Invalid Fortnite version metadata. No patch was applied.") }
         let executable = app.appendingPathComponent(name)
@@ -266,7 +268,7 @@ enum Compatibility {
         let hash = digest.finalize().map { String(format: "%02x", $0) }.joined()
         let tested = SupportedBuilds.accepts(hash,version:version)
         guard tested || allowUntested else {
-            throw fail("Unverified Fortnite \(version) executable SHA-256: " + hash + "\nUse a tested IPA or enable Allow untested Fortnite IPAs (experimental) in Settings. Your existing installation was not changed.")
+            throw fail("Unverified Fortnite \(version) executable SHA-256: " + hash + "\nRefresh the IPA list, use a tested IPA or enable Allow untested Fortnite IPAs (experimental) in Settings. Your existing installation was not changed.")
         }
         let old = "RequiredEntitlements".data(using: .utf16LittleEndian)! + Data([0,0])
         let new = "OptionalEntitlements".data(using: .utf16LittleEndian)! + Data([0,0])
@@ -456,7 +458,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.1.1 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.1.2 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -943,6 +945,11 @@ if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--supported-
     print(String(decoding:try JSONSerialization.data(withJSONObject:versions),as:UTF8.self));exit(0)
 }
 
+if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--refresh-tested-ipas" {
+    print(SupportedBuilds.refresh(force:true))
+    print("TESTED_IPA_COUNT="+String(SupportedBuilds.executableSHA256.count));exit(0)
+}
+
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--check-updates-cli" {
     do {
         if let update=try ReleaseUpdater.latest(for:Bundle.main.bundleURL,force:true) { print("UPDATE_AVAILABLE="+update.manifest.version) }
@@ -977,6 +984,7 @@ if CommandLine.arguments.count >= 2 && CommandLine.arguments[1] == "--validate-b
         FileHandle.standardError.write(Data("Usage: --validate-build APP [--allow-untested]\n".utf8));exit(64)
     }
     do {
+        _ = SupportedBuilds.refresh()
         let receipt=try Compatibility.patchKnownBuild(URL(fileURLWithPath: CommandLine.arguments[2]),allowUntested:CommandLine.arguments.contains("--allow-untested"))
         print(receipt.tested ? "SUPPORTED_BUILD_PATCHED" : "EXPERIMENTAL_BUILD_PATCHED"); exit(0)
     }
