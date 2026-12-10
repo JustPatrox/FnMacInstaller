@@ -217,8 +217,13 @@ static void configureWindows(void) {
         window.contentMinSize=NSMakeSize(480,320);
         window.resizeIncrements=NSMakeSize(1,1);
         window.contentResizeIncrements=NSMakeSize(1,1);
-        [window setContentSize:NSMakeSize(width,height)];
-        [window center];
+        // A valid smaller landscape window may already reflect the player's
+        // chosen size. Avoid expanding its drawable merely because it appeared.
+        NSSize size=window.contentView.bounds.size;
+        BOOL keep=size.width>size.height && size.width>=480 && size.height>=320 &&
+                  size.width<=width && size.height<=height;
+        if(!keep) [window setContentSize:NSMakeSize(width,height)];
+        if(!keep || !NSIntersectsRect(screen,window.frame)) [window center];
         NSLog(@"FNDISPLAY content %.0fx%.0f; scale %.2f",window.contentView.bounds.size.width,
               window.contentView.bounds.size.height,window.backingScaleFactor);
         requestLandscape();

@@ -328,6 +328,7 @@ final class FortnitePresenceLog {
     private var identity: UInt64?
     private var prefix = Data()
     private var partial = Data()
+    private var skippingLongLine = false
     private var nextLocationAttempt = Date.distantPast
     private let locateLog: () -> URL?
     private let locationRetry: TimeInterval
@@ -448,6 +449,49 @@ final class FortnitePresenceLog {
         // Multiple containers are ambiguous; use generic presence rather than another copy's state.
         return matches.count == 1 ? matches.first : nil
     }
+    // Most lines during travel are Metal/asset messages. Scan bytes before
+    // allocating Strings; keep the normal parser authoritative for candidate lines.
+    private static let rpcCategories: [StaticString] = [
+        "LogLoad:", "LogWorld:", "LogFortMatchSettings:", "LogMatchmaking:",
+        "LogFortPreloadManager:", "LogFort:"
+    ]
+    private func consumeBytes(_ p: UnsafeRawPointer, _ n: Int) {
+        guard n >= 26, n <= 4096, p.load(as: UInt8.self) == 91 else {return}
+        var i = 25
+        while i < n, let hit = memchr(p.advanced(by:i), 76, n-i) {
+            let left = n - p.distance(to:hit)
+            for prefix in Self.rpcCategories where left >= prefix.utf8CodeUnitCount {
+                if memcmp(hit,prefix.utf8Start,prefix.utf8CodeUnitCount) == 0 {
+                    if let line=String(bytes:UnsafeRawBufferPointer(start:p,count:n),encoding:.utf8) {consume(line)}
+                    return
+                }
+            }
+            i = n-left+1
+        }
+    }
+    private func scanChunk(_ data: Data) {
+        data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            guard let base=raw.baseAddress else {return}
+            var i=0
+            while i < raw.count {
+                let p=base.advanced(by:i), end=memchr(p,10,raw.count-i)
+                let n=end.map {p.distance(to:$0)} ?? (raw.count-i)
+                if !skippingLongLine, partial.count+n <= 4096 {
+                    if partial.isEmpty && end != nil {consumeBytes(p,n)}
+                    else {
+                        partial.append(p.assumingMemoryBound(to:UInt8.self),count:n)
+                        if end != nil {
+                            partial.withUnsafeBytes { (b:UnsafeRawBufferPointer) in
+                                if let line=b.baseAddress {consumeBytes(line,b.count)}
+                            }
+                        }
+                    }
+                } else {skippingLongLine=true}
+                if end == nil {break}
+                partial.removeAll(keepingCapacity:true);skippingLongLine=false;i+=n+1
+            }
+        }
+    }
     func update() -> FortnitePresence.Phase {
         defer {refreshNames()}
         if url == nil && Date() >= nextLocationAttempt {
@@ -476,7 +520,7 @@ final class FortnitePresenceLog {
                 // Startup can produce several MB between polls. Do not skip the world event
                 // by jumping to the last 256 KB. Catch up incrementally, capped at 64 MB.
                 offset = size > 67_108_864 ? size - 67_108_864 : 0
-                partial.removeAll(); resetState()
+                partial.removeAll(); skippingLongLine = offset != 0; resetState()
             }
             prefix = head
             try file.seek(toOffset: offset)
@@ -486,13 +530,7 @@ final class FortnitePresenceLog {
                 let data = try file.read(upToCount: Int(min(262_144, size - offset))) ?? Data()
                 if data.isEmpty { break }
                 offset += UInt64(data.count)
-                partial.append(data)
-                let lines = partial.split(separator: 10, omittingEmptySubsequences: false)
-                for line in lines.dropLast() {
-                    if line.count <= 4096, let text = String(data: line, encoding: .utf8) { consume(text) }
-                }
-                partial = lines.last.map { Data($0) } ?? Data()
-                if partial.count > 4096 { partial.removeAll() }
+                scanChunk(data)
             }
         } catch { resetState(); return phase }
         return phase

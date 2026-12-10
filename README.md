@@ -5,11 +5,14 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.0.3**, internal build **40**.
+Working version: **2.0.4**, internal build **41**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+- Keep a smaller landscape game window at its current size on startup instead of enlarging it automatically. Portrait and oversized windows still use the usual initial fit.
+- Discord Rich Presence now skips unrelated log messages before decoding them, reducing launcher CPU work during bursts of asset-loading messages.
 
 ## 2.0.3
 
