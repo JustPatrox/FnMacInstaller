@@ -94,6 +94,13 @@ try CompatibilityRuntime.enable(in:hotfix,from:template,supportedGameVersions:["
 check(!CompatibilityRuntime.needsUpdate(hotfix,from:template),"SAME_BUILD_NO_REPEAT_AFTER_APPLY")
 check(try Data(contentsOf:hotfix.appendingPathComponent(framePath)) == Data(contentsOf:template.appendingPathComponent(framePath)),"SAME_BUILD_FRAME_MATCHES_TEMPLATE")
 check(try Data(contentsOf:hotfix.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))==hotfixBytes,"SAME_BUILD_GAME_UNCHANGED")
+let memoryPath="Contents/Resources/FnMacMemoryCompat.dylib"
+try Data(contentsOf:template.appendingPathComponent("Contents/Resources/FnMacAudioCompat.dylib"))
+    .write(to:hotfix.appendingPathComponent(memoryPath),options:.atomic)
+try sign(hotfix)
+check(CompatibilityRuntime.needsUpdate(hotfix,from:template),"SAME_BUILD_SESSION_DIFFERENCE_DETECTED")
+try CompatibilityRuntime.enable(in:hotfix,from:template,supportedGameVersions:["44.00","44.00.1"])
+check(!CompatibilityRuntime.needsUpdate(hotfix,from:template),"SAME_BUILD_SESSION_REFRESH_COMPLETED")
 let app = try makeOld("Success")
 check(!CompatibilityRuntime.supportsProfiles(app), "PROFILE_OLD_RUNTIME_DETECTED")
 let gamePath = "Contents/Resources/Fortnite.app/Probe", mapPath = "Contents/Resources/Fortnite.app/downloaded-map.fixture"

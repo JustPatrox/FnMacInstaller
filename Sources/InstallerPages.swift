@@ -530,7 +530,7 @@ extension AppDelegate {
         guard selectedEntry?.name.contains("KBM")==true,launcher.selection==2 else{return false}
         for size in [NSSize(width:600,height:360),NSSize(width:706,height:373)] {
             window.setContentSize(size)
-            for i in [0,1,2,0] {
+            for i in LaunchPage.allCases.map(\.rawValue)+[0] {
                 launcher.navigate(i);RunLoop.main.run(until:Date(timeIntervalSinceNow:0.27));root.layoutSubtreeIfNeeded()
                 guard launcher.page.rawValue==i else{return false}
                 if size.width==706,let n=CommandLine.arguments.firstIndex(of:"--save-cover"),CommandLine.arguments.indices.contains(n+1),
@@ -679,7 +679,7 @@ extension AppDelegate {
         print("SETTINGS_SUBTITLE="+(settingsText ? "PASS" : "FAIL"))
         print("SIDEBAR_SYMBOL_ASPECT="+(aspects ? "PASS" : "FAIL"))
         print("HEADER_BADGE_CIRCLE="+(round ? "PASS" : "FAIL"))
-        print("INSTALL_TABS=3")
+        print("INSTALL_TABS=4")
         print("INSTALL_RESPONSIVE_LAYOUT="+(okay ? "PASS" : "FAIL"))
         print("INSTALL_SETTINGS_EMBEDDED="+(optionsController != nil ? "PASS" : "FAIL"))
         progressContainer.isHidden=true;selectPage(0);window.setContentSize(NSSize(width:920,height:680))

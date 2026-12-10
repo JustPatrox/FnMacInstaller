@@ -19,9 +19,18 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <arpa/inet.h>
+#include <time.h>
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint messages;
+// Grace is per process startup, not per read/write. A vanished listener must not
+// cost five seconds on every later query (a read + add can otherwise cost ten).
+static double sessionConnectDeadline;
+static double sessionMonotonicSeconds(void) {
+    struct timespec t;
+    if(clock_gettime(CLOCK_MONOTONIC,&t)!=0)return 0;
+    return (double)t.tv_sec+(double)t.tv_nsec/1e9;
+}
 
 static BOOL host(void) {
     return FnMacIsCompatibilityProcess();
@@ -128,7 +137,9 @@ static OSStatus broker(NSString *op, NSDictionary *q, NSData *data, NSData *expe
     for(int attempt=0;attempt<100;attempt++) {
         if(connect(fd,(const struct sockaddr *)&address,sizeof(address))==0){connected=YES;break;}
         if(errno!=ENOENT && errno!=ECONNREFUSED && errno!=EINTR)break;
-        usleep(50000);
+        double remaining=sessionConnectDeadline-sessionMonotonicSeconds();
+        if(remaining<=0)break;
+        usleep((useconds_t)MIN(50000.0,remaining*1000000.0));
     }
     uid_t uid=0;gid_t gid=0;pid_t peer=0;socklen_t length=sizeof(peer);
     if(!connected || getpeereid(fd,&uid,&gid)!=0 || uid!=getuid() ||
@@ -302,5 +313,6 @@ HOOK(update,SecItemUpdate)
 HOOK(removeItem,SecItemDelete)
 
 __attribute__((constructor)) static void publishSessionHome(void) { @autoreleasepool {
+    sessionConnectDeadline=sessionMonotonicSeconds()+5.0;
     if(host())FnMacSessionPublishHome();
 }}
