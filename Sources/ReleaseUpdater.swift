@@ -31,6 +31,25 @@ struct GitHubRelease: Decodable {
     let assets: [ReleaseAsset]
     func files(where match: (ReleaseAsset) -> Bool) -> [ReleaseAsset] { assets.filter(match) }
 }
+enum BypassReleases {
+    static let repository = "AlexGRDev/FnMacInstaller"
+    static let tagPrefix = "bypass-V"
+    static func version(_ tag: String) -> [Int]? {
+        guard tag.hasPrefix(tagPrefix) else { return nil }
+        let text = String(tag.dropFirst(tagPrefix.count))
+        guard ReleaseUpdater.validVersion(text) else { return nil }
+        let parts = text.split(separator: ".").compactMap { Int($0) }
+        return parts.count == 3 ? parts : nil
+    }
+    static func newest(_ releases: [GitHubRelease]) -> (release: GitHubRelease, version: String)? {
+        let candidates = releases.compactMap { release -> (GitHubRelease, [Int])? in
+            guard !release.draft, !release.prerelease, let parts = version(release.tag_name) else { return nil }
+            return (release, parts)
+        }
+        guard let best = candidates.max(by: { $0.1.lexicographicallyPrecedes($1.1) }) else { return nil }
+        return (best.0, best.1.map(String.init).joined(separator: "."))
+    }
+}
 struct VerifiedUpdate {
     let manifest: UpdateManifest
     let release: GitHubRelease

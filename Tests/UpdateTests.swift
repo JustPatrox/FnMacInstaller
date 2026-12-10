@@ -95,4 +95,10 @@ try ReleaseUpdater.command("/usr/bin/codesign",["--verify","--deep","--strict",g
 let descriptor=try ReleaseUpdater.acquireLock(gameRollback)
 rejects("CONCURRENT_UPDATE_LOCK"){let second=try ReleaseUpdater.acquireLock(gameRollback);Darwin.close(second)}
 flock(descriptor,LOCK_UN);Darwin.close(descriptor)
+func bypassRelease(_ tag:String,draft:Bool=false,prerelease:Bool=false)->GitHubRelease{GitHubRelease(tag_name:tag,draft:draft,prerelease:prerelease,assets:[])}
+let bypassCandidates=[bypassRelease("bypass-V44.9.0"),bypassRelease("bypass-V44.10.2"),bypassRelease("bypass-V44.10.20",draft:true),bypassRelease("bypass-V45.0.0",prerelease:true),bypassRelease("v2.0.9"),bypassRelease("bypass-V44.10.12"),bypassRelease("bypass-V44.10.30-rc1"),bypassRelease("bypass-V99999999999999999999.0.0"),bypassRelease("bypass-V44.2.99")]
+let newestBypass=BypassReleases.newest(bypassCandidates)
+expect(newestBypass?.release.tag_name=="bypass-V44.10.12" && newestBypass?.version=="44.10.12","BYPASS_NEWEST_BY_SEMVER")
+expect(BypassReleases.newest([bypassRelease("v2.0.9"),bypassRelease("bypass-V1.2")])==nil,"BYPASS_NO_VALID_RELEASE")
+expect(BypassReleases.repository=="AlexGRDev/FnMacInstaller","BYPASS_PUBLIC_REPOSITORY")
 print("ALL_UPDATE_TESTS_PASSED")

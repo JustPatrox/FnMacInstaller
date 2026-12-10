@@ -392,7 +392,7 @@ enum Compatibility {
         return changes.isEmpty ? "Platform already compatible; local signature renewed" : changes.joined(separator: "; ")
     }
 
-    static let bypassRepository = "AlexGRDev/FnMacNativePort"
+    static let bypassRepository = BypassReleases.repository
     static let bypassLinkedName = "FnMacBypass-V44.10.1.dylib"
     static let bypassMaximumSize = 64*1024*1024
 
@@ -403,19 +403,21 @@ enum Compatibility {
     }
 
     static func latestBypass() throws -> LatestBypass {
-        let api = URL(string: "https://api.github.com/repos/\(bypassRepository)/releases/latest")!
-        let release: GitHubRelease
-        do { release = try JSONDecoder().decode(GitHubRelease.self, from: ReleaseUpdater.download(api, limit: 256*1024)) }
-        catch { throw fail("Could not read the latest \(bypassRepository) release: \(error.localizedDescription)") }
-        guard !release.draft, !release.prerelease else { throw fail("The latest \(bypassRepository) release is not a published stable release.") }
-        let prefix = "https://github.com/\(bypassRepository)/releases/download/".lowercased()
-        let dylibs = release.files { $0.name.hasPrefix("FnMacBypass-V") && $0.name.hasSuffix(".dylib") }
+        let api = URL(string: "https://api.github.com/repos/\(bypassRepository)/releases?per_page=100")!
+        let releases: [GitHubRelease]
+        do { releases = try JSONDecoder().decode([GitHubRelease].self, from: ReleaseUpdater.download(api, limit: 2*1024*1024)) }
+        catch { throw fail("Could not read the \(bypassRepository) releases: \(error.localizedDescription)") }
+        guard let (release, version) = BypassReleases.newest(releases) else {
+            throw fail("\(bypassRepository) has no published \(BypassReleases.tagPrefix)X.Y.Z release with a bypass.")
+        }
+        let prefix = "https://github.com/\(bypassRepository)/releases/download/\(release.tag_name)/".lowercased()
+        let dylibs = release.files { $0.name == "FnMacBypass-V\(version).dylib" }
         guard dylibs.count == 1, let dylib = dylibs.first, !dylib.name.contains("/"),
               dylib.size > 0, dylib.size <= bypassMaximumSize,
               let checksum = release.files(where: { $0.name == dylib.name + ".sha256" }).first,
               checksum.size > 0, checksum.size <= 1024,
               [dylib, checksum].allSatisfy({ $0.browser_download_url.absoluteString.lowercased().hasPrefix(prefix) }) else {
-            throw fail("The latest \(bypassRepository) release (\(release.tag_name)) has no single FnMacBypass-V*.dylib with a matching .sha256 asset.")
+            throw fail("The \(bypassRepository) release \(release.tag_name) has no FnMacBypass-V\(version).dylib with a matching .sha256 asset.")
         }
         let expected: String
         do {
