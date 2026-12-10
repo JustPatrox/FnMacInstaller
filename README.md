@@ -5,11 +5,20 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.2**, internal build **49**.
+Working version: **2.1.3**, internal build **50**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.3
+
+Version **2.1.3**, internal build **50**.
+
+- Adds **Settings → Installer updates → Check Runtime Updates…** directly beside **Check for Updates…**. It checks the Fortnite selected in Compatibility profile against the latest signed public release immediately, independently of the installer check.
+- A runtime check can run while the game is open. Installing requires an explicit confirmation and a closed game; the installer never closes it automatically. The update is prepared and verified on a clone, replaces only the runtime components transactionally and keeps the previous app as a backup. IPA files, game downloads, current graphics choices and sessions are preserved.
+- Automatic installer and startup-runtime update checks are eligible every **two hours**, rather than six. Manual checks bypass the interval. A failed or unverified manifest check no longer advances the last-successful-check timestamp.
+- An existing Fortnite receives the shorter interval when its runtime is updated to 2.1.3; updating only the installer does not change the code already installed in the game.
 
 ## 2.1.2
 
@@ -236,7 +245,7 @@ To use game-side changes from the corrected IPA, update the installer and instal
 
 These preferences control the installer, not the game's separate compatibility updater described below. An older installer version alone does not prove which compatibility build is currently installed in Fortnite.app.
 
-Fortnite's startup component checks for compatibility fixes at most once every six hours, before starting the game. Valid fixes update only the native startup component, three adapters and their verification key. The original embedded game is preserved. Updates use APFS cloning and an atomic bundle swap with rollback on failure. A failed/offline check does not stop game startup. Close other copies of Fortnite before opening this installation.
+Fortnite's startup component checks for compatibility fixes at most once every two hours, before starting the game. Valid fixes update only the native startup component, three adapters and their verification key. The original embedded game is preserved. Updates use APFS cloning and an atomic bundle swap with rollback on failure. A failed/offline check does not stop game startup. Close other copies of Fortnite before opening this installation.
 
 The update channel uses an embedded **Ed25519 public key**, a signed manifest, and SHA-256 payload hashes. HTTPS hosts, package identity/build, archive entries and code signatures are checked; older builds are not installed. Checks use public signed Release assets, not the rate-limited REST API. No GitHub login is required by the app. Signing private keys are **not** in this repository or the release assets.
 

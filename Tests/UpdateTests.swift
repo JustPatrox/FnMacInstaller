@@ -29,6 +29,31 @@ let manifest=UpdateManifest(schema:1,repository:ReleaseUpdater.repository,versio
 let key=Curve25519.Signing.PrivateKey(),bytes=try JSONEncoder().encode(manifest),signature=try key.signature(for:bytes)
 let verified=try ReleaseUpdater.verifyManifest(bytes,signature:signature,key:key.publicKey.rawRepresentation)
 expect(verified.build==nextBuild,"SIGNED_MANIFEST")
+expect(ReleaseUpdater.automaticCheckInterval==7200,"AUTOMATIC_INTERVAL_TWO_HOURS")
+expect(!ReleaseUpdater.shouldCheck(last:10000,now:17199,force:false),"NO_AUTOMATIC_CHECK_BEFORE_TWO_HOURS")
+expect(ReleaseUpdater.shouldCheck(last:10000,now:17200,force:false),"AUTOMATIC_CHECK_AT_TWO_HOURS")
+expect(ReleaseUpdater.shouldCheck(last:10000,now:10001,force:true),"MANUAL_CHECK_BYPASSES_INTERVAL")
+expect(ReleaseUpdater.shouldCheck(last:20000,now:10000,force:false),"CLOCK_ROLLBACK_DOES_NOT_BLOCK_CHECKS")
+let checkApp=temp.appendingPathComponent("CheckOnly.app")
+try fm.createDirectory(at:checkApp.appendingPathComponent("Contents/Resources"),withIntermediateDirectories:true)
+try key.publicKey.rawRepresentation.write(to:checkApp.appendingPathComponent("Contents/Resources/UpdatePublicKey.bin"))
+try PropertyListSerialization.data(fromPropertyList:["CFBundleVersion":String(baseBuild)],format:.xml,options:0).write(to:checkApp.appendingPathComponent("Contents/Info.plist"))
+let cacheSuite="FnMacIntervalTests-"+UUID().uuidString,cacheKey="GitHubUpdateLastCheck."+ReleaseUpdater.repository
+let checkCache=UserDefaults(suiteName:cacheSuite)!
+defer{checkCache.removePersistentDomain(forName:cacheSuite)}
+var intervalRequests=0
+let intervalFetch:(URL,Int)throws->Data={url,_ in intervalRequests+=1;return url.path.hasSuffix(".json") ? bytes:signature}
+checkCache.set(10000.0,forKey:cacheKey)
+let skipped=try ReleaseUpdater.latest(for:checkApp,cache:checkCache,now:Date(timeIntervalSince1970:17199),fetch:intervalFetch)
+expect(skipped==nil && intervalRequests==0,"THROTTLED_CHECK_DOES_NOT_FETCH")
+let checked=try ReleaseUpdater.latest(for:checkApp,cache:checkCache,now:Date(timeIntervalSince1970:17200),fetch:intervalFetch)
+expect(checked?.manifest.build==nextBuild && intervalRequests==2 && checkCache.double(forKey:cacheKey)==17200,"TWO_HOUR_CHECK_FETCHES_AND_CACHES_VERIFIED_RESULT")
+_ = try ReleaseUpdater.latest(for:checkApp,force:true,cache:checkCache,now:Date(timeIntervalSince1970:17201),fetch:intervalFetch)
+expect(intervalRequests==4,"FORCED_CHECK_ALWAYS_FETCHES")
+rejects("FAILED_CHECK_REPORTED"){_ = try ReleaseUpdater.latest(for:checkApp,force:true,cache:checkCache,now:Date(timeIntervalSince1970:18000),fetch:{_,_ in throw InjectedFailure()})}
+expect(checkCache.double(forKey:cacheKey)==17201,"FAILED_CHECK_DOES_NOT_DELAY_RETRY")
+rejects("BAD_SIGNATURE_CHECK_REPORTED"){_ = try ReleaseUpdater.latest(for:checkApp,force:true,cache:checkCache,now:Date(timeIntervalSince1970:18000),fetch:{url,_ in url.path.hasSuffix(".json") ? bytes:Data(repeating:0,count:64)})}
+expect(checkCache.double(forKey:cacheKey)==17201,"UNVERIFIED_CHECK_NOT_CACHED")
 let route=try ReleaseUpdater.release(for:verified)
 expect(route.tag_name=="v"+verified.version && route.assets.allSatisfy({$0.browser_download_url.absoluteString.hasPrefix("https://github.com/JustPatrox/FnMacInstaller/releases/download/v"+verified.version+"/")}),"SIGNED_RELEASE_DOWNLOAD_ROUTING")
 expect(!ReleaseUpdater.validVersion("../latest") && !ReleaseUpdater.validVersion("1.5.1?x") && ReleaseUpdater.validVersion("1.5.1"),"RELEASE_VERSION_PATH_VALIDATION")
@@ -92,6 +117,38 @@ expect(ReleaseUpdater.build(game)==nextBuild && preservedGame==originalGame,"COM
 rejects("COMPATIBILITY_INJECTED_FAILURE"){try ReleaseUpdater.applyCompatibility(compatibilityBytes,expected:compatibilityPayload,manifest:verified,to:gameRollback,fault:{throw InjectedFailure()})}
 expect(ReleaseUpdater.build(gameRollback)==baseBuild,"COMPATIBILITY_ROLLBACK")
 try ReleaseUpdater.command("/usr/bin/codesign",["--verify","--deep","--strict",gameRollback.path])
+let runtimeKeys=try ReleaseUpdater.keys(gameRollback)
+let runtimeFixture=temp.appendingPathComponent("RuntimeManual/Fortnite.app");try copy(gameRollback,runtimeFixture)
+var runtimeLookupCalls=0
+let runtimeLookup:(URL,Bool)throws->VerifiedUpdate?={target,force in
+ runtimeLookupCalls+=1;expect(force && target.resolvingSymlinksInPath().path==runtimeFixture.resolvingSymlinksInPath().path,"RUNTIME_MANUAL_CHECK_FORCED_SELECTED_TARGET")
+ return VerifiedUpdate(manifest:verified,release:route,publicKeys:runtimeKeys)
+}
+let runtimeSeal=try Data(contentsOf:runtimeFixture.appendingPathComponent("Contents/_CodeSignature/CodeResources"))
+let runtimePlan=try InstalledRuntimeUpdate.check(runtimeFixture,trustedKeys:runtimeKeys,lookup:runtimeLookup)
+expect(runtimeLookupCalls==1 && runtimePlan.update?.manifest.build==nextBuild,"RUNTIME_MANUAL_CHECK_FINDS_UPDATE")
+expect(try Data(contentsOf:runtimeFixture.appendingPathComponent("Contents/_CodeSignature/CodeResources"))==runtimeSeal,"RUNTIME_CHECK_IS_READ_ONLY")
+var runtimeFetches=0
+let runtimeFetch:(VerifiedUpdate)throws->(Data,UpdatePayload)={_ in runtimeFetches+=1;return(compatibilityBytes,compatibilityPayload)}
+rejects("RUNNING_GAME_REFUSES_RUNTIME_APPLY"){_ = try InstalledRuntimeUpdate.apply(runtimePlan,fetch:runtimeFetch,ensureClosed:{_ in throw InjectedFailure()})}
+expect(runtimeFetches==0 && ReleaseUpdater.build(runtimeFixture)==baseBuild,"RUNNING_GAME_NOT_CLOSED_OR_MODIFIED")
+rejects("RUNTIME_WRONG_PAYLOAD_REJECTED"){_ = try InstalledRuntimeUpdate.apply(runtimePlan,fetch:{_ in(installerBytes,installerPayload)})}
+rejects("RUNTIME_CORRUPT_BYTES_REJECTED"){_ = try InstalledRuntimeUpdate.apply(runtimePlan,fetch:{_ in(Data("bad".utf8),compatibilityPayload)})}
+rejects("RUNTIME_INJECTED_REPLACEMENT_FAILURE"){_ = try InstalledRuntimeUpdate.apply(runtimePlan,fetch:runtimeFetch,fault:{throw InjectedFailure()})}
+expect(try Data(contentsOf:runtimeFixture.appendingPathComponent("Contents/_CodeSignature/CodeResources"))==runtimeSeal,"RUNTIME_FAILED_APPLY_ROLLS_BACK_EXACTLY")
+var closedChecks=0
+rejects("GAME_OPENED_DURING_DOWNLOAD_REJECTED"){_ = try InstalledRuntimeUpdate.apply(runtimePlan,fetch:runtimeFetch,ensureClosed:{_ in closedChecks+=1;if closedChecks>1 {throw InjectedFailure()}})}
+expect(ReleaseUpdater.build(runtimeFixture)==baseBuild,"RUNTIME_RACE_PRESERVES_INSTALLED_APP")
+let runtimeBackup=try InstalledRuntimeUpdate.apply(runtimePlan,fetch:runtimeFetch)
+expect(ReleaseUpdater.build(runtimeFixture)==nextBuild && runtimeBackup.deletingLastPathComponent().pathExtension=="noindex","RUNTIME_UPDATE_APPLIED_WITH_BACKUP")
+expect(try Data(contentsOf:runtimeBackup.appendingPathComponent("Contents/_CodeSignature/CodeResources"))==runtimeSeal,"RUNTIME_BACKUP_ORIGINAL_SEAL_PRESERVED")
+expect(try Data(contentsOf:runtimeFixture.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))==originalGame,"MANUAL_RUNTIME_UPDATE_PRESERVES_GAME_BINARY")
+let currentRuntime=try InstalledRuntimeUpdate.check(runtimeFixture,trustedKeys:runtimeKeys,lookup:{_,force in expect(force,"UP_TO_DATE_RUNTIME_CHECK_FORCED");return nil})
+expect(currentRuntime.update==nil,"RUNTIME_UP_TO_DATE_REPORTED")
+rejects("RUNTIME_STALE_PLAN_REJECTED"){_ = try InstalledRuntimeUpdate.apply(runtimePlan,fetch:runtimeFetch)}
+let foreignRuntime=temp.appendingPathComponent("ForeignRuntime/Fortnite.app");try copy(gameRollback,foreignRuntime)
+try Data(repeating:7,count:32).write(to:foreignRuntime.appendingPathComponent("Contents/Resources/UpdatePublicKey.bin"));try sign(foreignRuntime)
+rejects("RUNTIME_FOREIGN_KEY_REJECTED_BEFORE_LOOKUP"){_ = try InstalledRuntimeUpdate.check(foreignRuntime,trustedKeys:runtimeKeys,lookup:{_,_ in expect(false,"FOREIGN_KEY_SHOULD_NOT_FETCH");return nil})}
 let descriptor=try ReleaseUpdater.acquireLock(gameRollback)
 rejects("CONCURRENT_UPDATE_LOCK"){let second=try ReleaseUpdater.acquireLock(gameRollback);Darwin.close(second)}
 flock(descriptor,LOCK_UN);Darwin.close(descriptor)

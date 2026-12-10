@@ -442,7 +442,7 @@ extension AppDelegate {
         downloadButton.isEnabled = !value && !catalog.isEmpty;catalogSelector.isEnabled = !value && !catalog.isEmpty
         refreshButton.isEnabled = !value && catalogRequest == nil;updateButton.isEnabled = !value && !checkingUpdates
         profileSelector.isEnabled = !value; profileApplyButton.isEnabled = !value && !checkingUpdates; profileLocateButton?.isEnabled = !value
-        syncRepairPanel()
+        syncRepairPanel();syncRuntimeUpdateControls()
     }
     @objc func downloadSelected() {
         guard !busy,let entry=selectedEntry else{return};launcher.transferScene = .downloading;launcher.transferMessage=""
@@ -509,6 +509,7 @@ extension AppDelegate {
         setBusyControls(false)
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool {
+        if updatingRuntime {alert("Runtime update in progress","Please wait for the runtime update to finish before closing.");return false}
         if repairing {alert("Repair in progress","Please wait for repair to finish before closing.");return false}
         if launcher.dylibWorking {alert("Preparing optional dylibs","Please wait for the dylib operation to finish before closing.");return false}
         if replacementAction != nil {launcher.dismissTransfer();return true};guard busy else{catalogRequest?.cancel();return true}

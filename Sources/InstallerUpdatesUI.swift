@@ -22,8 +22,14 @@ extension AppDelegate {
         updateButton.target=self;updateButton.action=#selector(manualUpdateCheck);updateButton.bezelStyle = .rounded
         updateButton.controlSize = .regular
         let releases=NSButton(title:"Open Releases",target:self,action:#selector(openReleases));releases.bezelStyle = .rounded
-        let actions=row([updateButton,releases,NSView()])
-        let view=card(vertical([title,current,automaticChecksButton,automaticDownloadsButton,actions],spacing:10))
+        runtimeUpdateButton.target=self;runtimeUpdateButton.action=#selector(manualRuntimeUpdateCheck);runtimeUpdateButton.bezelStyle = .rounded
+        runtimeUpdateButton.setAccessibilityIdentifier("installer.runtime.check")
+        runtimeUpdateButton.toolTip="Always check the selected Fortnite runtime now. Installing an update requires Fortnite to be closed."
+        runtimeUpdateStatus.font = .systemFont(ofSize:12);runtimeUpdateStatus.textColor = .secondaryLabelColor
+        runtimeUpdateStatus.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        syncRuntimeUpdateControls()
+        let actions=row([updateButton,runtimeUpdateButton,releases,NSView()])
+        let view=card(vertical([title,current,automaticChecksButton,automaticDownloadsButton,actions,runtimeUpdateStatus],spacing:10))
         view.setAccessibilityIdentifier("installer.settings.updates")
         return view
     }
@@ -37,5 +43,73 @@ extension AppDelegate {
     }
     @objc func openReleases() {
         NSWorkspace.shared.open(URL(string:"https://github.com/JustPatrox/FnMacInstaller/releases")!)
+    }
+}
+
+extension AppDelegate {
+    func syncRuntimeUpdateControls() {
+        let target=profileApplication()
+        let installed=(try? InstallTransaction.existing(at:target)) != nil
+        runtimeUpdateButton.isEnabled = installed && !busy && !checkingUpdates
+        if runtimeStatusTarget != target || runtimeUpdateStatus.stringValue.isEmpty {
+            runtimeStatusTarget=target
+            let version=(try? ReleaseUpdater.plist(target.appendingPathComponent("Contents/Info.plist"))["CFBundleShortVersionString"]) as? String ?? "Unknown"
+            runtimeUpdateStatus.stringValue=installed ? "Fortnite runtime: \(version) (\(ReleaseUpdater.build(target))). Automatic checks are eligible every 2 hours at startup; manual checks run immediately." : "Select an installed Fortnite.app in Compatibility profile to check its runtime."
+        }
+    }
+    @objc func manualRuntimeUpdateCheck() {
+        guard !busy,!checkingUpdates else{return}
+        let target=profileApplication()
+        let keys:[Data]
+        do {keys=try ReleaseUpdater.keys(Bundle.main.bundleURL)}catch{alert("Runtime check did not complete",error.localizedDescription);return}
+        checkingUpdates=true;runtimeUpdateButton.title="Checking Runtime…"
+        runtimeUpdateStatus.stringValue="Checking the selected Fortnite runtime…"
+        setBusyControls(false)
+        DispatchQueue.global(qos:.utility).async {
+            let result=Result{try InstalledRuntimeUpdate.check(target,trustedKeys:keys)}
+            DispatchQueue.main.async {
+                self.runtimeUpdateButton.title="Check Runtime Updates…"
+                guard !self.busy else {self.checkingUpdates=false;self.syncRuntimeUpdateControls();return}
+                switch result {
+                case .success(let check):
+                    guard let update=check.update else {
+                        self.checkingUpdates=false;self.setBusyControls(false)
+                        self.runtimeUpdateStatus.stringValue="Fortnite runtime \(check.version) (\(check.build)) is up to date."
+                        return
+                    }
+                    let dialog=NSAlert();dialog.messageText="Fortnite runtime \(update.manifest.version) is available"
+                    dialog.informativeText="Update \(check.app.path) from \(check.version) to \(update.manifest.version)? Quit Fortnite before installing. Game data and your current settings are kept, and the previous app is retained as a backup."
+                    dialog.addButton(withTitle:"Update Runtime");dialog.addButton(withTitle:"Later")
+                    dialog.beginSheetModal(for:self.window) {answer in
+                        self.checkingUpdates=false;self.setBusyControls(self.busy)
+                        self.runtimeUpdateStatus.stringValue="Runtime \(update.manifest.version) is available for \(check.app.lastPathComponent)."
+                        if answer == .alertFirstButtonReturn,!self.busy {self.performRuntimeUpdate(check)}
+                    }
+                case .failure(let error):
+                    self.checkingUpdates=false;self.setBusyControls(false)
+                    self.runtimeUpdateStatus.stringValue="Runtime check did not complete. "+error.localizedDescription
+                }
+            }
+        }
+    }
+    func performRuntimeUpdate(_ check:InstalledRuntimeCheck) {
+        guard !busy,!checkingUpdates else{return}
+        do {try InstallTransaction.ensureClosed(check.app)}catch{runtimeUpdateStatus.stringValue=error.localizedDescription;alert("Quit Fortnite before updating",error.localizedDescription);return}
+        busy=true;updatingRuntime=true;setBusyControls(true)
+        runtimeUpdateStatus.stringValue="Downloading and applying the verified runtime update…"
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result=Result{try InstalledRuntimeUpdate.apply(check)}
+            DispatchQueue.main.async {
+                self.busy=false;self.updatingRuntime=false;self.setBusyControls(false)
+                switch result {
+                case .success(let backup):
+                    self.repairBackupURL=backup;self.syncProfilesPanel()
+                    self.runtimeUpdateStatus.stringValue="Runtime \(check.update?.manifest.version ?? "") installed. Backup is available under Repair installed Fortnite."
+                    self.runtimeUpdateStatus.toolTip=backup.path
+                case .failure(let error):
+                    self.runtimeUpdateStatus.stringValue="Runtime update did not complete. "+error.localizedDescription
+                }
+            }
+        }
     }
 }

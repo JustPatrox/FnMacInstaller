@@ -458,7 +458,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.1.2 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.1.3 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -583,6 +583,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     let heading = NSTextField(labelWithString: "FnMacInstaller")
     let headerIcon = NSImageView()
     let updateButton = NSButton(title: "Check for Updates…", target: nil, action: nil)
+    let runtimeUpdateButton=NSButton(title:"Check Runtime Updates…",target:nil,action:nil)
+    let runtimeUpdateStatus=NSTextField(wrappingLabelWithString:"")
+    var runtimeStatusTarget:URL?
+    var updatingRuntime=false
     var checkingUpdates = false
     var preparedInstallerUpdate:PreparedInstallerUpdate?
     let automaticChecksButton=NSButton(checkboxWithTitle:"Automatically check for updates",target:nil,action:nil)
@@ -758,7 +762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     @objc func manualUpdateCheck() { checkForUpdates(manual:true) }
     func checkForUpdates(manual:Bool) {
         guard !busy && !checkingUpdates && InstallerUpdatePreferences.shouldCheck(manual:manual) else{return}
-        checkingUpdates=true;updateButton.isEnabled=false;updateButton.title="Checking…"
+        checkingUpdates=true;updateButton.isEnabled=false;updateButton.title="Checking…";syncRuntimeUpdateControls()
         let cached=preparedInstallerUpdate
         DispatchQueue.global(qos:.utility).async {
             let result:Result<(VerifiedUpdate?,PreparedInstallerUpdate?),Error>=Result {
@@ -771,7 +775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
                 return(update,PreparedInstallerUpdate(version:update.manifest.version,build:update.manifest.build,data:data,payload:payload))
             }
             DispatchQueue.main.async {
-                self.checkingUpdates=false;self.updateButton.isEnabled = !self.busy;self.updateButton.title="Check for Updates…"
+                self.checkingUpdates=false;self.updateButton.isEnabled = !self.busy;self.updateButton.title="Check for Updates…";self.syncRuntimeUpdateControls()
                 guard !self.busy else{return}
                 switch result {
                 case .success(let (update,prepared)):

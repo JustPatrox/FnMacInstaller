@@ -155,21 +155,26 @@ enum ReleaseUpdater {
             ReleaseAsset(name:$0.name,size:$0.size,browser_download_url:URL(string:prefix+$0.name)!)
         })
     }
-    static func latest(for app: URL, force: Bool = false, cache: UserDefaults = .standard) throws -> VerifiedUpdate? {
+    static let automaticCheckInterval:TimeInterval=2*3600
+    static func shouldCheck(last:TimeInterval,now:TimeInterval,force:Bool)->Bool {
+        force || last<=0 || now<last || now-last>=automaticCheckInterval
+    }
+    static func latest(for app: URL, force: Bool = false, cache: UserDefaults = .standard,
+                       now:Date = Date(),fetch:(URL,Int)throws->Data = download) throws -> VerifiedUpdate? {
         let cacheKey = "GitHubUpdateLastCheck."+repository
         let last = cache.double(forKey:cacheKey)
-        if !force && Date().timeIntervalSince1970-last < 6*3600 { return nil }
-        cache.set(Date().timeIntervalSince1970, forKey:cacheKey)
+        guard shouldCheck(last:last,now:now.timeIntervalSince1970,force:force) else {return nil}
         // Public release downloads do not consume the anonymous REST API quota.
         let base = "https://github.com/"+repository+"/releases/"
-        let bytes = try download(URL(string:base+"latest/download/update-manifest.json")!,limit:128*1024)
+        let bytes = try fetch(URL(string:base+"latest/download/update-manifest.json")!,128*1024)
         let unsigned = try JSONDecoder().decode(UpdateManifest.self,from:bytes)
         guard validVersion(unsigned.version) else { throw fail("Invalid release version.") }
         // Pin the signature to the manifest's tag, so publishing another latest release mid-check cannot mix versions.
-        let signature = try download(URL(string:base+"download/v"+unsigned.version+"/update-manifest.sig")!,limit:128)
+        let signature = try fetch(URL(string:base+"download/v"+unsigned.version+"/update-manifest.sig")!,128)
         let publicKeys = try keys(app)
         let manifest = try verifyManifest(bytes,signature:signature,keys:publicKeys)
         let release = try release(for:manifest)
+        cache.set(now.timeIntervalSince1970, forKey:cacheKey)
         guard manifest.build > build(app) else { return nil }
         return VerifiedUpdate(manifest:manifest,release:release,publicKeys:publicKeys)
     }
