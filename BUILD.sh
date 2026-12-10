@@ -19,6 +19,8 @@ cp Assets/fnmaclogo.png "$APP/Contents/Resources/fnmaclogo.png"
 cp Assets/Run.jpg Assets/Launcher.jpg Assets/Hammer.jpg "$APP/Contents/Resources/"
 cp Assets/UpdatePublicKey.bin "$APP/Contents/Resources/UpdatePublicKey.bin"
 cp Assets/UpdatePublicKey.bin "$GAME/Contents/Resources/UpdatePublicKey.bin"
+cp Assets/UpdatePublicKey-macbook.bin "$APP/Contents/Resources/UpdatePublicKey-macbook.bin"
+cp Assets/UpdatePublicKey-macbook.bin "$GAME/Contents/Resources/UpdatePublicKey-macbook.bin"
 make_icon() {
  SOURCE="$1"; NAME="$2"; TARGET="$3"
  SET="$WORK/$NAME.iconset"; mkdir -p "$SET"

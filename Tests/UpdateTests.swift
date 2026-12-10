@@ -35,6 +35,13 @@ expect(!ReleaseUpdater.validVersion("../latest") && !ReleaseUpdater.validVersion
 var corrupt=bytes;corrupt[0]^=1
 rejects("TAMPERED_MANIFEST"){_ = try ReleaseUpdater.verifyManifest(corrupt,signature:signature,key:key.publicKey.rawRepresentation)}
 rejects("WRONG_KEY"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:signature,key:Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)}
+let trustedKeys=try ReleaseUpdater.keys(source)
+expect(trustedKeys.count==2 && trustedKeys.allSatisfy({$0.count==32}) && trustedKeys[0] != trustedKeys[1],"TWO_TRUSTED_UPDATE_KEYS")
+let secondary=Curve25519.Signing.PrivateKey(),secondarySignature=try secondary.signature(for:bytes)
+expect(try ReleaseUpdater.verifyManifest(bytes,signature:secondarySignature,keys:[Curve25519.Signing.PrivateKey().publicKey.rawRepresentation,secondary.publicKey.rawRepresentation]).build==nextBuild,"SECONDARY_KEY_ACCEPTED")
+expect(try ReleaseUpdater.verifyManifest(bytes,signature:signature,keys:[key.publicKey.rawRepresentation,secondary.publicKey.rawRepresentation]).build==nextBuild,"PRIMARY_KEY_ACCEPTED")
+rejects("UNTRUSTED_KEY_REJECTED"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:try Curve25519.Signing.PrivateKey().signature(for:bytes),keys:[key.publicKey.rawRepresentation,secondary.publicKey.rawRepresentation])}
+rejects("NO_KEYS_REJECTED"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:signature,keys:[])}
 rejects("CORRUPT_PAYLOAD"){try ReleaseUpdater.verifyPayload(Data("corrupt".utf8),expected:installerPayload)}
 expect(!ReleaseUpdater.allowed(URL(string:"http://github.com/a")!) && !ReleaseUpdater.allowed(URL(string:"https://example.com/")!),"HTTPS_HOST_PINNING")
 expect(try ReleaseUpdater.compatibleGameVersions(["GameVersion":"44.00"]) == Set(["44.00"]),"LEGACY_GAME_VERSION_METADATA")
@@ -88,4 +95,10 @@ try ReleaseUpdater.command("/usr/bin/codesign",["--verify","--deep","--strict",g
 let descriptor=try ReleaseUpdater.acquireLock(gameRollback)
 rejects("CONCURRENT_UPDATE_LOCK"){let second=try ReleaseUpdater.acquireLock(gameRollback);Darwin.close(second)}
 flock(descriptor,LOCK_UN);Darwin.close(descriptor)
+func bypassRelease(_ tag:String,draft:Bool=false,prerelease:Bool=false)->GitHubRelease{GitHubRelease(tag_name:tag,draft:draft,prerelease:prerelease,assets:[])}
+let bypassCandidates=[bypassRelease("bypass-V44.9.0"),bypassRelease("bypass-V44.10.2"),bypassRelease("bypass-V44.10.20",draft:true),bypassRelease("bypass-V45.0.0",prerelease:true),bypassRelease("v2.0.9"),bypassRelease("bypass-V44.10.12"),bypassRelease("bypass-V44.10.30-rc1"),bypassRelease("bypass-V99999999999999999999.0.0"),bypassRelease("bypass-V44.2.99")]
+let newestBypass=BypassReleases.newest(bypassCandidates)
+expect(newestBypass?.release.tag_name=="bypass-V44.10.12" && newestBypass?.version=="44.10.12","BYPASS_NEWEST_BY_SEMVER")
+expect(BypassReleases.newest([bypassRelease("v2.0.9"),bypassRelease("bypass-V1.2")])==nil,"BYPASS_NO_VALID_RELEASE")
+expect(BypassReleases.repository=="AlexGRDev/FnMacInstaller","BYPASS_PUBLIC_REPOSITORY")
 print("ALL_UPDATE_TESTS_PASSED")

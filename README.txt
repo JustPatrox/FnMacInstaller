@@ -21,8 +21,9 @@ game. These patch updates preserve the embedded game and its account/cache conta
 A network failure leaves the existing installation usable. Automatic patch updates
 use APFS clones; use an APFS destination for this feature.
 
-Updates are verified with Ed25519 signatures and SHA-256. The embedded public key
-belongs to this project's update channel: https://github.com/JustPatrox/FnMacInstaller
+Updates are verified with Ed25519 signatures and SHA-256. Two embedded public keys are
+trusted: the update channel key of https://github.com/JustPatrox/FnMacInstaller and the
+AlexGRDev key authorized by JustPatrox. A manifest signed by any other key is rejected.
 No Apple ID, Sideloadly or PlumeImpactor is required. Local ad-hoc signing is used:
 this is still a sideloaded installation, not an unsigned application.
 No global macOS protections are disabled. Microphone / voice chat are not enabled
