@@ -11,6 +11,13 @@ Working version: **2.0.7**, internal build **44**.
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
 
+## 2.0.7
+
+Version **2.0.7**, internal build **44**.
+
+- Includes the merged game-entitlements/signing changes from PR #3 by AlexGRDev: the launcher template, installed outer app and game signing now use consistent sandbox/network/library-validation entitlements.
+- Adds local-network usage text, controller support metadata and the games category to the Fortnite launcher template.
+
 ## 2.0.6
 
 Version **2.0.6**, internal build **43**.
