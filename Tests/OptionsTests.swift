@@ -17,6 +17,9 @@ let other=FnMacOptions.preferenceStore(named:"valid.suite",applicationID:"test.a
 check(other === legacy,"OTHER_APP_SHARED_SUITE_PRESERVED")
 let definition=FnMacOptions.definitions.first{$0.key == FnMacOptions.titleBarKey}!
 let pacing=FnMacOptions.definitions.first{$0.key == FnMacOptions.framePacingKey}!
+let untested=FnMacOptions.definitions.first{$0.key == FnMacOptions.untestedIPAKey}!
+check(!FnMacOptions.value(untested,in:store),"UNTESTED_IPA_DEFAULT_OFF")
+check(!FnMacOptions.launchEnvironment(in:store).keys.contains("FNMAC_ALLOW_UNTESTED"),"INSTALLER_OPTION_NOT_FORWARDED_TO_GAME")
 check(FnMacOptions.value(pacing,in:store),"PACING_OPTION_DEFAULT_ON")
 check(FnMacOptions.launchEnvironment(in:store)["FNMAC_FRAME_PACING"] == "1","PACING_DEFAULT_FORWARDED_TO_GAME")
 store.set(false,forKey:FnMacOptions.framePacingKey)
@@ -84,15 +87,21 @@ for definition in FnMacOptions.definitions {
  check(button.font.map{NSFontManager.shared.traits(of:$0).contains(.boldFontMask)} ?? false,"SETTING_TITLE_BOLD_"+definition.key)
 }
 let rpc=control(options.window?.contentView,key:FnMacOptions.discordRPCKey)!
+let experimental=control(options.window?.contentView,key:FnMacOptions.untestedIPAKey)!
+check(experimental.state == .off,"UNTESTED_CHECKBOX_DEFAULT_OFF")
+experimental.performClick(nil)
+check(FnMacOptions.value(untested,in:store),"UNTESTED_CHECKBOX_ENABLE_PERSISTED")
 check(rpc.state == .on,"RPC_CHECKBOX_DEFAULT_ON")
 rpc.performClick(nil)
 check(!FnMacOptions.discordRPCEnabled(arguments:[],in:store),"RPC_CHECKBOX_DISABLE_PERSISTED")
 check(legacy.object(forKey:FnMacOptions.discordRPCKey) as? Bool == false,"RPC_DISABLE_MIRRORED_TO_EXISTING_CLIENT")
 let reopened=OptionsWindowController(store:store,legacyStore:legacy)
+check(control(reopened.window?.contentView,key:FnMacOptions.untestedIPAKey)?.state == .on,"UNTESTED_CHOICE_SURVIVES_OPTIONS_REOPEN")
 check(control(reopened.window?.contentView,key:FnMacOptions.discordRPCKey)?.state == .off,"RPC_CHOICE_SURVIVES_OPTIONS_REOPEN")
 reopened.window!.setContentSize(NSSize(width:2560,height:900))
 checkPackedSettings(reopened,"REOPENED_LARGE")
 control(reopened.window?.contentView,key:"Reset to Defaults")!.performClick(nil)
+check(!FnMacOptions.value(untested,in:store),"RESET_RESTORES_UNTESTED_OFF")
 check(FnMacOptions.value(definition,in:store) && FnMacOptions.discordRPCEnabled(arguments:[],in:store),"RESET_RESTORES_BOTH_DEFAULTS_ON")
 check(control(reopened.window?.contentView,key:FnMacOptions.discordRPCKey)?.state == .on,"RESET_UPDATES_RPC_CHECKBOX")
 check(legacy.object(forKey:FnMacOptions.discordRPCKey) as? Bool == true,"RESET_UPDATES_LEGACY_RPC_PREFERENCE")

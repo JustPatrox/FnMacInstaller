@@ -37,6 +37,11 @@ rejects("TAMPERED_MANIFEST"){_ = try ReleaseUpdater.verifyManifest(corrupt,signa
 rejects("WRONG_KEY"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:signature,key:Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)}
 rejects("CORRUPT_PAYLOAD"){try ReleaseUpdater.verifyPayload(Data("corrupt".utf8),expected:installerPayload)}
 expect(!ReleaseUpdater.allowed(URL(string:"http://github.com/a")!) && !ReleaseUpdater.allowed(URL(string:"https://example.com/")!),"HTTPS_HOST_PINNING")
+expect(try ReleaseUpdater.compatibleGameVersions(["GameVersion":"44.00"]) == Set(["44.00"]),"LEGACY_GAME_VERSION_METADATA")
+expect(try ReleaseUpdater.compatibleGameVersions(["GameVersion":"44.00","SupportedGameVersions":["44.00","44.00.1"]]) == Set(["44.00","44.00.1"]),"HOTFIX_GAME_VERSION_METADATA")
+for bad:[String:Any] in [["SupportedGameVersions":[]],["SupportedGameVersions":["44.00","44.00"]],["SupportedGameVersions":"44.00.1"],["SupportedGameVersions":["44.00.1\n"]]] {
+ rejects("MALFORMED_GAME_VERSION_METADATA"){_ = try ReleaseUpdater.compatibleGameVersions(bad)}
+}
 let installer=temp.appendingPathComponent("Success/FnMacInstaller.app");try copy(source,installer)
 try ReleaseUpdater.applyInstaller(installerBytes,expected:installerPayload,manifest:verified,to:installer)
 expect(ReleaseUpdater.build(installer)==nextBuild,"INSTALLER_UPDATE")
@@ -53,6 +58,26 @@ try copy(template.appendingPathComponent("Contents/MacOS/Fortnite"),inner.append
 try PropertyListSerialization.data(fromPropertyList:["CFBundleIdentifier":"com.epicgames.FortniteGame","CFBundleName":"Fortnite","CFBundleExecutable":"Probe","CFBundlePackageType":"APPL","CFBundleShortVersionString":"44.00"],format:.xml,options:0).write(to:inner.appendingPathComponent("Info.plist"))
 try sign(inner);try sign(game)
 let originalGame=try Data(contentsOf:inner.appendingPathComponent("Probe"))
+let hotfix=temp.appendingPathComponent("Hotfix/Fortnite.app");try copy(game,hotfix)
+let hotfixInfo=hotfix.appendingPathComponent("Contents/Resources/Fortnite.app/Info.plist")
+var hotfixFields=try ReleaseUpdater.plist(hotfixInfo);hotfixFields["CFBundleShortVersionString"]="44.00.1"
+try PropertyListSerialization.data(fromPropertyList:hotfixFields,format:.xml,options:0).write(to:hotfixInfo)
+try sign(hotfixInfo.deletingLastPathComponent());try sign(hotfix)
+let hotfixBefore=try Data(contentsOf:hotfix.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))
+try PropertyListSerialization.data(fromPropertyList:["Build":nextBuild,"GameVersion":"44.00","SupportedGameVersions":["44.00","44.00.1"]],format:.xml,options:0).write(to:compatibility.appendingPathComponent("Metadata.plist"))
+let hotfixBytes=try zip(compatibility,"HotfixCompatibility.zip"),hotfixPayload=payload(hotfixBytes,"HotfixCompatibility.zip")
+let hotfixManifest=UpdateManifest(schema:1,repository:ReleaseUpdater.repository,version:"1.5.1",build:nextBuild,installer:installerPayload,compatibility:hotfixPayload)
+let unsupported=temp.appendingPathComponent("Untested/Fortnite.app");try copy(hotfix,unsupported)
+let unsupportedInfo=unsupported.appendingPathComponent("Contents/Resources/Fortnite.app/Info.plist")
+var untested=try ReleaseUpdater.plist(unsupportedInfo);untested["CFBundleShortVersionString"]="99.99.1"
+try PropertyListSerialization.data(fromPropertyList:untested,format:.xml,options:0).write(to:unsupportedInfo)
+try sign(unsupportedInfo.deletingLastPathComponent());try sign(unsupported)
+let unchanged=try Data(contentsOf:unsupported.appendingPathComponent("Contents/MacOS/Fortnite"))
+rejects("UNDECLARED_GAME_UPDATE_REJECTED"){try ReleaseUpdater.applyCompatibility(hotfixBytes,expected:hotfixPayload,manifest:hotfixManifest,to:unsupported)}
+expect(try Data(contentsOf:unsupported.appendingPathComponent("Contents/MacOS/Fortnite"))==unchanged,"UNDECLARED_GAME_LEFT_UNCHANGED")
+try ReleaseUpdater.applyCompatibility(hotfixBytes,expected:hotfixPayload,manifest:hotfixManifest,to:hotfix)
+let hotfixGame=try Data(contentsOf:hotfix.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))
+expect(ReleaseUpdater.build(hotfix)==nextBuild && hotfixGame==hotfixBefore,"HOTFIX_COMPATIBILITY_UPDATE_PRESERVES_GAME")
 let gameRollback=temp.appendingPathComponent("GameRollback/Fortnite.app");try copy(game,gameRollback)
 try ReleaseUpdater.applyCompatibility(compatibilityBytes,expected:compatibilityPayload,manifest:verified,to:game)
 let preservedGame=try Data(contentsOf:game.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))

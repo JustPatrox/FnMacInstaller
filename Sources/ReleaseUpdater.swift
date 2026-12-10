@@ -102,6 +102,19 @@ enum ReleaseUpdater {
     static func validVersion(_ version: String) -> Bool {
         version.count < 40 && version.range(of:"^[0-9]+\\.[0-9]+\\.[0-9]+$",options:.regularExpression) != nil
     }
+    static func compatibleGameVersions(_ metadata:[String:Any]) throws -> Set<String> {
+        let versions:[String]
+        if let raw=metadata["SupportedGameVersions"] {
+            guard let list=raw as? [String] else { throw fail("Invalid supported-game-version metadata.") }
+            versions=list
+        } else if let legacy=metadata["GameVersion"] as? String { versions=[legacy] }
+        else { throw fail("Missing supported-game-version metadata.") }
+        guard !versions.isEmpty,versions.count<=64,Set(versions).count==versions.count,
+              versions.allSatisfy({$0.count<=32 && $0.range(of:"\\A[0-9]+(?:\\.[0-9]+){1,3}\\z",options:.regularExpression) != nil}) else {
+            throw fail("Invalid supported-game-version metadata.")
+        }
+        return Set(versions)
+    }
     static func release(for manifest: UpdateManifest) throws -> GitHubRelease {
         guard validVersion(manifest.version) else { throw fail("Invalid release version.") }
         let tag = "v"+manifest.version
@@ -212,11 +225,12 @@ enum ReleaseUpdater {
         guard manifest.build > build(target) else { throw fail("The application is already at this build or newer.") }
         let gameInfo = try plist(target.appendingPathComponent("Contents/Resources/Fortnite.app/Info.plist"))
         guard gameInfo["CFBundleIdentifier"] as? String == "com.epicgames.FortniteGame",
-              gameInfo["CFBundleShortVersionString"] as? String == "44.00" else { throw fail("This compatibility update targets Fortnite 44.00 only.") }
+              let gameVersion=gameInfo["CFBundleShortVersionString"] as? String else { throw fail("This installation has no valid Fortnite game identity.") }
         let stage = try unpack(data,under:target.deletingLastPathComponent());defer { try? fm.removeItem(at:stage) }
         let folder = stage.appendingPathComponent("Expanded/FnMacCompatibility")
         let metadata = try plist(folder.appendingPathComponent("Metadata.plist"))
-        guard metadata["Build"] as? Int == manifest.build, metadata["GameVersion"] as? String == "44.00" else { throw fail("Compatibility update metadata does not match.") }
+        guard metadata["Build"] as? Int == manifest.build else { throw fail("Compatibility update metadata does not match.") }
+        guard try compatibleGameVersions(metadata).contains(gameVersion) else { throw fail("This signed compatibility payload has not been validated for Fortnite "+gameVersion+".") }
         let paths = ["Fortnite":"Contents/MacOS/Fortnite", "FnMacMemoryCompat.dylib":"Contents/Resources/FnMacMemoryCompat.dylib",
                      "FnMacFrameCompat.dylib":"Contents/Resources/FnMacFrameCompat.dylib", "FnMacAudioCompat.dylib":"Contents/Resources/FnMacAudioCompat.dylib",
                      "UpdatePublicKey.bin":"Contents/Resources/UpdatePublicKey.bin"]

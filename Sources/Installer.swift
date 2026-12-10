@@ -20,6 +20,7 @@ struct Installation {
     let folder: URL
     let signature: CommandResult
     let platforms: [String]
+    var experimental = false
 }
 
 enum Installer {
@@ -59,7 +60,7 @@ enum Installer {
         }
     }
 
-    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, register: Bool = true, progress: (String) -> Void) throws -> Installation {
+    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, register: Bool = true, allowUntested: Bool = false, progress: (String) -> Void) throws -> Installation {
         guard input.isFileURL, input.pathExtension.lowercased() == "ipa",
               try input.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw InstallError(message: "Choose a local .ipa file.")
@@ -148,10 +149,11 @@ enum Installer {
                                  ofItemAtPath: executableURL.path)
         }
 
+        var validation: BuildValidationReceipt?
         if patch {
-            try Compatibility.patchKnownBuild(bundle)
+            validation = try Compatibility.patchKnownBuild(bundle, allowUntested:allowUntested)
             progress("Applying compatibility fixes and local signing…")
-            try Compatibility.prepare(bundle, scratch: scratch)
+            try Compatibility.prepare(bundle, scratch: scratch, validation:validation)
         }
         let signature = try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle.path], log: scratch.appendingPathComponent("signature.log"))
         if patch && signature.status != 0 {
@@ -191,7 +193,8 @@ enum Installer {
         }
         if patch && register { LSRegisterURL(finalApp as CFURL, true) }
         return Installation(app: finalApp, launcher: nil, folder: out, signature: signature,
-                            platforms: patch ? ["MacOSX"] : (info["CFBundleSupportedPlatforms"] as? [String] ?? []))
+                            platforms: patch ? ["MacOSX"] : (info["CFBundleSupportedPlatforms"] as? [String] ?? []),
+                            experimental: validation?.tested == false)
     }
 
     static func makeSingleApp(from game: URL, in folder: URL, scratch: URL) throws -> URL {
@@ -233,29 +236,40 @@ enum Compatibility {
         }
         return match.lowerBound
     }
-    static func patchKnownBuild(_ app: URL) throws {
+    static func patchKnownBuild(_ app: URL, allowUntested: Bool = false) throws -> BuildValidationReceipt {
         let plist = app.appendingPathComponent("Info.plist")
         guard let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String:Any],
               info["CFBundleIdentifier"] as? String == "com.epicgames.FortniteGame",
-              info["CFBundleShortVersionString"] as? String == "44.00",
-              let name = info["CFBundleExecutable"] as? String else {
-            throw fail("Unsupported IPA. This installer targets the tested Fortnite 44.00 Regular, Tweaked and KBM builds only.")
+              let version = info["CFBundleShortVersionString"] as? String,
+              let name = info["CFBundleExecutable"] as? String,
+              !name.isEmpty,name != ".",name != "..",!name.contains("/"),!name.contains("\\") else {
+            throw fail("Choose an unprepared Fortnite IPA with a valid app identity and executable.")
         }
+        guard SupportedBuilds.supportedVersions.contains(version) || allowUntested else {
+            throw fail("Fortnite \(version) has not been validated by this installer. Tested versions: \(SupportedBuilds.versionDescription). Update the installer, or enable Allow untested Fortnite IPAs (experimental) in Settings to try this build. Your existing installation was not changed.")
+        }
+        guard ExperimentalIPA.validVersion(version) else { throw fail("Invalid Fortnite version metadata. No patch was applied.") }
         let executable = app.appendingPathComponent(name)
         let handle = try FileHandle(forReadingFrom: executable)
         defer { try? handle.close() }
         var digest = SHA256()
         while let data = try handle.read(upToCount: 1024*1024), !data.isEmpty { digest.update(data: data) }
         let hash = digest.finalize().map { String(format: "%02x", $0) }.joined()
-        guard SupportedBuilds.accepts(hash) else {
-            throw fail("Unsupported executable SHA-256: " + hash + "\nUse a tested Fortnite 44.00 Regular, Tweaked or KBM IPA, not an already prepared app.")
+        let tested = SupportedBuilds.accepts(hash,version:version)
+        guard tested || allowUntested else {
+            throw fail("Unverified Fortnite \(version) executable SHA-256: " + hash + "\nUse a tested IPA or enable Allow untested Fortnite IPAs (experimental) in Settings. Your existing installation was not changed.")
         }
         let old = "RequiredEntitlements".data(using: .utf16LittleEndian)! + Data([0,0])
         let new = "OptionalEntitlements".data(using: .utf16LittleEndian)! + Data([0,0])
         var binary = try Data(contentsOf: executable)
+        guard SHA256.hash(data:binary).map({String(format:"%02x",$0)}).joined() == hash else {
+            throw fail("The executable changed during validation. No patch was applied.")
+        }
         let offset = try memoryConstantOffset(binary, old: old)
+        if !tested { try ExperimentalIPA.check(binary, memoryOffset:offset, constantLength:old.count) }
         binary.replaceSubrange(offset..<offset+old.count, with: new)
         try binary.write(to: executable, options: .atomic)
+        return BuildValidationReceipt(version:version,sha256:hash,tested:tested)
     }
     static func u32(_ b: Data, _ n: Int, big: Bool = false) throws -> UInt32 {
         guard n >= 0, n <= b.count - 4 else { throw fail("Truncated Mach-O header.") }
@@ -369,13 +383,13 @@ enum Compatibility {
         return changes.isEmpty ? "Platform already compatible; local signature renewed" : changes.joined(separator: "; ")
     }
 
-    static func prepare(_ app: URL, scratch: URL) throws {
+    static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil) throws {
         guard let iterator = fm.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey]) else {
             throw fail("Could not enumerate the bundle.")
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.0.1 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.0.2 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -385,7 +399,8 @@ enum Compatibility {
             if headerIsMachO(head) { binaries.append(item) }
         }
         guard !binaries.isEmpty else { throw fail("The IPA contains no recognized binaries.") }
-        report.append("Verified known 44.00 executable SHA-256. Located the unique UTF-16 memory-configuration constant by content; RequiredEntitlements → OptionalEntitlements.")
+        report.append(validation?.report ?? "No tested-build receipt supplied.")
+        report.append("Located the unique UTF-16 memory-configuration constant by content; RequiredEntitlements → OptionalEntitlements.")
         for binary in binaries {
             report.append(binary.path.replacingOccurrences(of: app.path+"/", with: "") + ": " + (try retarget(binary)))
         }
@@ -510,6 +525,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     let profileTarget = NSTextField(labelWithString: "")
     var profileLocateButton: NSButton?
     var profileTargetURL: URL?
+    var gameDiagnostic: GameDiagnostics?
+    var diagnosticReportURL: URL?
+    var diagnosticShortcut: DiagnosticShortcut?
+    let diagnosticStartButton = NSButton(title: "Launch & Record", target: nil, action: nil)
+    let diagnosticMarkButton = NSButton(title: "Mark Stutter", target: nil, action: nil)
+    let diagnosticStopButton = NSButton(title: "Stop & Save", target: nil, action: nil)
+    let diagnosticShowButton = NSButton(title: "Show Report", target: nil, action: nil)
+    let diagnosticStatus = NSTextField(wrappingLabelWithString: "Not recording. Uses the Fortnite selected above.")
     var optionsController: OptionsWindowController?
     let status = NSTextField(wrappingLabelWithString: "Destination: /Applications")
     let outputButton = NSButton(title: "Choose Output…", target: nil, action: nil)
@@ -781,9 +804,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         drop.enabled = false
         spinner.startAnimation(nil)
         status.stringValue = "Preparing \(file.lastPathComponent)…"
+        let allowUntested = FnMacOptions.allowUntestedIPAs
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                try Installer.extract(file, to: selectedOutput, patch: true, replacement:replacement) { message in
+                try Installer.extract(file, to: selectedOutput, patch: true, replacement:replacement, allowUntested:allowUntested) { message in
                     DispatchQueue.main.async { self.status.stringValue = message; self.transferDetail.stringValue = message }
                 }
             }
@@ -812,7 +836,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         let a = NSAlert()
         a.messageText = "Installation complete"
         a.informativeText = "Saved to " + install.app.path +
-            "\n\nMemory, landscape, playback audio and UDP networking fixes are included. Local signatures verified.\n\nOpen Fortnite.app directly, or search for Fortnite in Spotlight."
+            "\n\nMemory, landscape, playback audio and UDP networking fixes are included. Local signatures verified." +
+            (install.experimental ? "\n\nExperimental build: structural checks passed, but game/runtime compatibility has not been validated." : "") +
+            "\n\nOpen Fortnite.app directly, or search for Fortnite in Spotlight."
         a.addButton(withTitle: "Open")
         a.addButton(withTitle: "Open Folder")
         let done = a.addButton(withTitle: "Done")
@@ -841,6 +867,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     }
 }
 
+if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--supported-game-versions" {
+    let versions=SupportedBuilds.supportedVersions.sorted{$0.compare($1,options:.numeric) == .orderedAscending}
+    print(String(decoding:try JSONSerialization.data(withJSONObject:versions),as:UTF8.self));exit(0)
+}
+
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--check-updates-cli" {
     do {
         if let update=try ReleaseUpdater.latest(for:Bundle.main.bundleURL,force:true) { print("UPDATE_AVAILABLE="+update.manifest.version) }
@@ -855,34 +886,46 @@ if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--default-de
 }
 
 // Full preparation and signature verification without launching/registering a game.
-if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-ipa" {
+if CommandLine.arguments.count >= 2 && CommandLine.arguments[1] == "--verify-ipa" {
+    guard CommandLine.arguments.count == 3 || (CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--allow-untested") else {
+        FileHandle.standardError.write(Data("Usage: --verify-ipa IPA [--allow-untested]\n".utf8));exit(64)
+    }
     do {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent("FnMacVerify-"+UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer {try? FileManager.default.removeItem(at:root)}
-        _=try Installer.extract(URL(fileURLWithPath:CommandLine.arguments[2]),to:root,patch:true,register:false,progress:{print($0)})
+        let install=try Installer.extract(URL(fileURLWithPath:CommandLine.arguments[2]),to:root,patch:true,register:false,allowUntested:CommandLine.arguments.contains("--allow-untested"),progress:{print($0)})
+        if install.experimental { print("BUILD_VALIDATION=EXPERIMENTAL") }
         print("IPA_PREPARATION_AND_SIGNATURE=PASS; TEMPORARY_COPY_REMOVED")
     } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
     exit(0)
 }
 
-if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--validate-build" {
-    do { try Compatibility.patchKnownBuild(URL(fileURLWithPath: CommandLine.arguments[2])); print("SUPPORTED_BUILD_PATCHED"); exit(0) }
+if CommandLine.arguments.count >= 2 && CommandLine.arguments[1] == "--validate-build" {
+    guard CommandLine.arguments.count == 3 || (CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--allow-untested") else {
+        FileHandle.standardError.write(Data("Usage: --validate-build APP [--allow-untested]\n".utf8));exit(64)
+    }
+    do {
+        let receipt=try Compatibility.patchKnownBuild(URL(fileURLWithPath: CommandLine.arguments[2]),allowUntested:CommandLine.arguments.contains("--allow-untested"))
+        print(receipt.tested ? "SUPPORTED_BUILD_PATCHED" : "EXPERIMENTAL_BUILD_PATCHED"); exit(0)
+    }
     catch { FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8)); exit(1) }
 }
 
-if [4,5].contains(CommandLine.arguments.count) && ["--extract", "--patch"].contains(CommandLine.arguments[1]) {
+if [4,5,6].contains(CommandLine.arguments.count) && ["--extract", "--patch"].contains(CommandLine.arguments[1]) {
     do {
         let patch = CommandLine.arguments[1] == "--patch"
-        let replace = CommandLine.arguments.count == 5 && CommandLine.arguments[4] == "--replace"
-        guard CommandLine.arguments.count == 4 || (patch && replace) else { throw InstallError(message:"Usage: --patch IPA OUTPUT [--replace]") }
+        let options=Array(CommandLine.arguments.dropFirst(4))
+        let replace = options.contains("--replace"), allowUntested=options.contains("--allow-untested")
+        guard Set(options).count == options.count, options.allSatisfy({["--replace","--allow-untested"].contains($0)}),
+              patch || options.isEmpty else { throw InstallError(message:"Usage: --patch IPA OUTPUT [--replace] [--allow-untested]") }
         let out = URL(fileURLWithPath:CommandLine.arguments[3],isDirectory:true)
         let target = out.appendingPathComponent("Fortnite.app",isDirectory:true)
         let approval = patch ? try InstallTransaction.existing(at:target) : nil
         guard approval == nil || replace else { throw InstallError(message:"Fortnite.app already exists. Use --replace to confirm replacement.") }
         if approval != nil { try InstallTransaction.ensureClosed(target) }
         let result = try Installer.extract(URL(fileURLWithPath: CommandLine.arguments[2]),
-                                           to:out, patch:patch,replacement:replace ? approval : nil,
+                                           to:out, patch:patch,replacement:replace ? approval : nil,allowUntested:allowUntested,
                                            progress: { print($0) })
         print("Saved: \(result.app.path)")
         print("Platforms: \(result.platforms.joined(separator: ", "))")

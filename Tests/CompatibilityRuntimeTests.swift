@@ -71,6 +71,18 @@ var previousInfo = try ReleaseUpdater.plist(schema1Info)
 previousInfo[CompatibilityRuntime.schemaKey] = 1
 try plist(previousInfo, schema1Info); try sign(schema1)
 check(!CompatibilityRuntime.supportsProfiles(schema1), "PROFILE_SCHEMA1_REQUIRES_COMPONENT_UPDATE")
+let hotfix=try makeOld("HotfixSchema3")
+let hotfixOuter=hotfix.appendingPathComponent("Contents/Info.plist")
+var hotfixState=try ReleaseUpdater.plist(hotfixOuter);hotfixState[CompatibilityRuntime.schemaKey]=CompatibilityRuntime.currentSchema
+hotfixState["CFBundleVersion"]=String(ReleaseUpdater.build(template)-1);try plist(hotfixState,hotfixOuter)
+let hotfixInner=hotfix.appendingPathComponent("Contents/Resources/Fortnite.app/Info.plist")
+var hotfixFields=try ReleaseUpdater.plist(hotfixInner);hotfixFields["CFBundleShortVersionString"]="44.00.1";try plist(hotfixFields,hotfixInner)
+try sign(hotfixInner.deletingLastPathComponent());try sign(hotfix)
+check(CompatibilityRuntime.supportsProfiles(hotfix) && CompatibilityRuntime.needsUpdate(hotfix,from:template),"OLD_SCHEMA3_RUNTIME_REFRESH_AVAILABLE")
+let hotfixBytes=try Data(contentsOf:hotfix.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))
+try CompatibilityRuntime.enable(in:hotfix,from:template,supportedGameVersions:["44.00","44.00.1"])
+check(!CompatibilityRuntime.needsUpdate(hotfix,from:template),"HOTFIX_RUNTIME_REFRESH_COMPLETED")
+check(try Data(contentsOf:hotfix.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))==hotfixBytes,"HOTFIX_RUNTIME_REFRESH_PRESERVES_GAME")
 let app = try makeOld("Success")
 check(!CompatibilityRuntime.supportsProfiles(app), "PROFILE_OLD_RUNTIME_DETECTED")
 let gamePath = "Contents/Resources/Fortnite.app/Probe", mapPath = "Contents/Resources/Fortnite.app/downloaded-map.fixture"

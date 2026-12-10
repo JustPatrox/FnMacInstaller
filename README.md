@@ -2,6 +2,91 @@
 <h1 align="center">FnMacInstaller</h1>
 <p align="center">Easy Fortnite Mac installer for FnMacAssistant without Apple ID or any other programs</p>
 
+## Unreleased
+
+<!-- working-version -->
+Working version: **2.0.2**, internal build **39**.
+<!-- /working-version -->
+
+The working version is retained across pending edits. After publication, the next
+requested change starts the next patch version and internal build.
+
+## 2.0.2
+
+Version **2.0.2**, internal build **39**, includes:
+
+- Tested Fortnite **44.00.1 Regular, Tweaked and KBM** installation support and a Latest Version label that preserves hotfix components.
+- Signed compatibility updates declare the game versions they support, including 44.00.1. **Apply Profile** can refresh older bundled runtime components while retaining the installed game and downloads.
+- **Allow untested Fortnite IPAs (experimental)** in Settings → Installation, off by default, for attempting compatible newer builds before a tested-hash update.
+- Optional **Launch & Record**, **Mark Stutter / Control–Option–L**, **Stop & Save** and **Show Report** diagnostics with bounded local CPU/memory/disk/system metrics and categorized stack samples.
+- A correctly sized, proportional IPA drop-area icon.
+- A version-cycle helper that keeps a pending version across edits and starts the next patch version only after publication.
+
+### Experimental IPA installation
+
+Settings → **Installation → Allow untested Fortnite IPAs (experimental)** is off
+by default. Turn it on to try a newer/unrecognized Fortnite IPA before its exact
+version/executable hash has been added to the installer. The choice applies to
+the next installation and is independent of compatibility profiles and RPC.
+
+This bypasses only the tested-build list. The installer still requires the
+Fortnite bundle identity, numeric version, a generic ARM64 iOS executable, valid
+load commands, no active encryption and a unique expected UTF-16 memory constant
+inside a read-only `__TEXT/__ustring` section. Missing or ambiguous patch content,
+changed executable data and incompatible layouts stop installation before the
+existing application is replaced. Already prepared apps are not accepted as raw
+experimental inputs. Extraction, adapter-linking checks, local signing and final
+signature verification remain in force.
+
+Untested installations are explicitly labelled **EXPERIMENTAL** in the saved
+preparation report and completion dialog, not described as tested builds. New game
+versions can still require patcher changes if their layout or runtime changes;
+enabling this option is an attempt, not a compatibility guarantee. Reset to
+Defaults turns it off again. CLI opt-in is explicit per operation:
+`--verify-ipa IPA --allow-untested` or
+`--patch IPA OUTPUT [--replace] --allow-untested`.
+
+### Fortnite 44.00.1 support
+
+The installer validates executable SHA-256 **together with the declared game
+version**. The original tested 44.00 identities remain accepted; new 44.00.1
+Regular, Tweaked and KBM identities are added only after local inspection and
+preparation/signature tests. With experimental mode off, unknown or altered
+executables remain rejected before replacement. Experimental checks also reject
+already prepared inputs. The memory-configuration constant is still
+located uniquely by content, rather than a fixed byte offset. The catalog's
+Latest Version label now preserves hotfix components such as `44.00.1`.
+
+If a 44.00.1 installation was created by an older installer/bootstrap, update the
+installer, close Fortnite and use **Settings → Compatibility Profile → Apply
+Profile** once to refresh the local runtime without downloading the IPA again.
+This also repairs older runtime code that only accepted 44.00 compatibility
+updates. Signed update payloads enumerate supported game versions; an undeclared
+game version is left unchanged rather than receiving unvalidated components.
+
+### Optional lag diagnostics
+
+Settings → **Diagnostics → Launch & Record** opens the selected installed Fortnite,
+or attaches to it if it is already running. The installer records native CPU,
+physical memory, page-ins, disk-I/O deltas, system CPU, memory pressure,
+compression/swap counters and thermal state every two seconds. It changes no
+game settings and starts no diagnostics during normal play.
+
+Use **Control–Option–L** in Fortnite (or **Mark Stutter** in the installer) when a pause occurs. The shortcut exists only during recording; a shortcut conflict is recorded and the button still works. It timestamps the incident and requests
+a one-second, 10 ms stack sample (rate-limited to once per 15 seconds). Only
+GPU/presentation, shader, asset-I/O, video, synchronization, keychain and network
+category counts survive; raw stack text is discarded. This optional sample adds
+some overhead, and switching to the installer can background the game.
+
+**Stop & Save** ends recording without closing Fortnite. **Show Report** opens
+the private local report folder under `~/Library/Logs/FnMacInstaller/Diagnostics`.
+Keep the installer open during the test; capture stops when the game exits, at
+20 minutes, or at its 2 MiB timeline limit. Reports contain no raw game logs,
+account data, process arguments or automatic upload. Add a `NOTE.txt` describing
+the mode, approximate stutter time, VSync, resolution and FPS limit before sharing.
+The timeline and categorized stacks provide evidence, not an automatic root-cause
+verdict or a substitute for GPU/frame-time profiling.
+
 ## 2.0.1
 
 - The download bar now fills proportionally to received/total bytes and matches the percentage label. Pause/resume preserve its fill. Connections, unknown-size transfers and installation stages use a separate activity spinner rather than a bouncing bar or an invented percentage.
@@ -20,7 +105,7 @@ Profiles select current-runtime feature sets inspired by earlier versions, not e
 
 Get the **DMG** from [Releases](https://github.com/JustPatrox/FnMacInstaller/releases/latest). Drag **FnMacInstaller.app → Applications**, then open it.
 
-Use **Install Fortnite** to select an IPA from the live FnMacAssistant catalog, read its description, then download and install it in one step. **Use your IPA** accepts an existing local file or drag-and-drop. Regular fixed, Tweaked fixed, KBM fixed and the original supplied KBM executable are checked by exact SHA-256; unknown/reprepared builds are rejected. The unique memory-configuration constant is located by content, not a fixed offset. Default destination: **`/Applications/Fortnite.app`**. If a FnMacInstaller installation already exists there, the installer asks **Replace / Cancel** instead of making a numbered copy. Quit that installation first. Changed destinations and unrelated applications are rejected.
+Use **Install Fortnite** to select an IPA from the live FnMacAssistant catalog, read its description, then download and install it in one step. **Use your IPA** accepts an existing local file or drag-and-drop. Tested 44.00 and 44.00.1 Regular, Tweaked and KBM executables are checked by exact version/SHA-256. Unknown builds are rejected by default; optional experimental installation retains structural checks. Already prepared apps are not raw IPA inputs. The unique memory-configuration constant is located by content, not a fixed offset. Default destination: **`/Applications/Fortnite.app`**. If a FnMacInstaller installation already exists there, the installer asks **Replace / Cancel** instead of making a numbered copy. Quit that installation first. Changed destinations and unrelated applications are rejected.
 
 ### Corrected 44.00 IPA
 
@@ -159,12 +244,13 @@ Requires Xcode command-line tools on macOS:
 Keep the existing signing private key backed up outside the repository. Losing it prevents already-installed clients from trusting a replacement update channel automatically.
 
 ```sh
-python3 Tools/SetVersion.py 2.0.2 39  # example: next version and monotonically increasing build
-# Edit the source, then commit the version/source changes.
+python3 Tools/BeginChange.py  # run before a new requested change; keeps an existing pending version
+# Edit/test. Repeated unpublished changes keep the same version/build.
+# When publication is requested, archive the pending changelog notes and commit.
 ./Tools/Publish.sh /absolute/path/to/update-private.key
 ```
 
-The publisher builds/tests the app, creates the installer ZIP and compatibility ZIP, signs `update-manifest.json`, verifies the signature against the embedded public key, creates a DMG, uploads a draft release and only then makes it the latest stable release. It never uploads the private key. Do not reuse a published version/tag; increment the build for each fix.
+The publisher builds/tests the app, creates the installer ZIP and compatibility ZIP, signs `update-manifest.json`, verifies the signature against the embedded public key, creates a DMG, uploads a draft release and only then makes it the latest stable release. It never uploads the private key. Do not reuse a published version/tag. `BeginChange.py` increments the patch version and build only when the current version has already been published; subsequent unpublished edits and rebuilds keep both numbers. Publication itself does not bump them. For an explicitly requested major/minor version, use `Tools/SetVersion.py VERSION BUILD` with a higher build.
 
 ## References and assets
 

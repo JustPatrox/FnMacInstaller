@@ -39,6 +39,11 @@ let valid=Data(#"[{"name":"Fortnite-44.00_Tweaked_fixed.ipa","download_url":"htt
 let entries=try IPAEntry.decode(valid)
 check(entries[0].displayName == "Fortnite 44.00 Tweaked fixed","DISPLAY_NAME_NORMALIZATION")
 check(entries[0].description.contains("KBM support"),"CATALOG_DESCRIPTION_PRESERVED")
+let versionNames=["Fortnite-44.00.ipa","Fortnite-44.00.1_KBM.ipa","Fortnite-44.00.10_Tweaked.ipa","Fortnite-44.00.2.ipa"]
+let versionEntries=versionNames.map{IPAEntry(name:$0,downloadURL:URL(string:"https://example.test/game.ipa")!,description:"")}
+check(versionEntries[1].gameVersion=="44.00.1","HOTFIX_VERSION_NOT_TRUNCATED")
+check(IPAEntry.latestVersion(in:versionEntries)=="44.00.10","LATEST_HOTFIX_SORTS_NUMERICALLY")
+check(IPAEntry.latestVersion(in:[])=="—","EMPTY_CATALOG_VERSION_FALLBACK")
 for bad in ["[]",String(decoding:valid,as:UTF8.self).replacingOccurrences(of:"https:",with:"http:"),String(decoding:valid,as:UTF8.self).replacingOccurrences(of:"Fortnite-44.00_Tweaked_fixed.ipa",with:"../game.ipa")] {
  do {_=try IPAEntry.decode(Data(bad.utf8));check(false,"INVALID_CATALOG_REJECTED")}catch {print("INVALID_CATALOG_REJECTED=PASS")}
 }

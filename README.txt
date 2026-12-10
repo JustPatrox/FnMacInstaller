@@ -1,4 +1,4 @@
-FnMacInstaller 2.0.1 (38): Install Fortnite, Use your IPA and Settings are separate sidebar pages. The downloader reads the live FnMacAssistant catalog and removes only its own temporary IPA after installation/cancellation/failure. Source IPAs selected by the user are preserved. Regular fixed and Tweaked fixed have been added to the exact executable allowlist. See README.md for details.
+FnMacInstaller 2.0.2 (39): Supports the tested Fortnite 44.00.1 Regular, Tweaked and KBM IPAs. Settings > Installation adds optional experimental installation for untested Fortnite builds, off by default; structural, encryption, unique patch-location and signature checks remain in force. Settings > Diagnostics can launch/record a lightweight local report; Control-Option-L marks a stutter while recording. See README.md for details.
 
 FnMacInstaller
 

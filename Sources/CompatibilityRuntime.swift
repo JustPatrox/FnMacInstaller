@@ -14,7 +14,12 @@ enum CompatibilityRuntime {
         guard let info = try? ReleaseUpdater.plist(app.appendingPathComponent("Contents/Info.plist")) else { return false }
         return info[schemaKey] as? Int == currentSchema
     }
-    static func enable(in target: URL, from template: URL, fault: (() throws -> Void)? = nil) throws {
+    static func needsUpdate(_ app:URL,from template:URL) -> Bool {
+        let installed=ReleaseUpdater.build(app),shipped=ReleaseUpdater.build(template)
+        guard installed<=shipped else {return false}
+        return !supportsProfiles(app) || installed<shipped
+    }
+    static func enable(in target: URL, from template: URL, supportedGameVersions:Set<String> = ["44.00"], fault: (() throws -> Void)? = nil) throws {
         let fm = FileManager.default
         guard let identity = try InstallTransaction.existing(at: target) else {
             throw InstallTransactionError("Choose the Fortnite.app installed by FnMacInstaller.")
@@ -30,11 +35,11 @@ enum CompatibilityRuntime {
         let game = target.appendingPathComponent("Contents/Resources/Fortnite.app")
         let info = try ReleaseUpdater.plist(game.appendingPathComponent("Info.plist"))
         guard info["CFBundleIdentifier"] as? String == "com.epicgames.FortniteGame",
-              info["CFBundleShortVersionString"] as? String == "44.00",
+              let gameVersion=info["CFBundleShortVersionString"] as? String,supportedGameVersions.contains(gameVersion),
               let executable = info["CFBundleExecutable"] as? String,
               !executable.isEmpty, ![".", ".."].contains(executable), !executable.contains("/"),
               AdapterLoader.isLinked(game.appendingPathComponent(executable)) else {
-            throw InstallTransactionError("Profiles need a supported Fortnite 44.00 installation with linked compatibility components.")
+            throw InstallTransactionError("Profiles need a supported Fortnite installation with linked compatibility components.")
         }
         for app in [target, template] {
             try ReleaseUpdater.command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])

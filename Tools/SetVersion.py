@@ -9,4 +9,9 @@ for file in ['Resources/Installer-Info.plist','Resources/Fortnite-Info.plist']:
 for file in ['Resources/Installer-Info.plist','Resources/Fortnite-Info.plist']:
  p=r/file;info=plistlib.loads(p.read_bytes());info['CFBundleShortVersionString']=version;info['CFBundleVersion']=str(build);p.write_bytes(plistlib.dumps(info))
 p=r/'Sources/Installer.swift';p.write_text(re.sub(r'FnMacInstaller [0-9.]+ —',f'FnMacInstaller {version} —',p.read_text()))
+p=r/'README.md'
+if p.exists():
+ s=p.read_text();s=re.sub(r'<!-- working-version -->.*?<!-- /working-version -->',
+     f'<!-- working-version -->\nWorking version: **{version}**, internal build **{build}**.\n<!-- /working-version -->',s,flags=re.S)
+ p.write_text(s)
 print(f'VERSION={version} BUILD={build}')

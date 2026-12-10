@@ -9,6 +9,14 @@ struct IPAEntry: Codable, Equatable {
     var displayName: String {
         String(name.dropLast(4)).replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
     }
+    var gameVersion: String? {
+        // Preserve hotfix components: 44.00.1 must not be displayed as 44.00.
+        guard let range=name.range(of:"[0-9]+(?:\\.[0-9]+)+",options:.regularExpression) else{return nil}
+        return String(name[range])
+    }
+    static func latestVersion(in entries:[IPAEntry]) -> String {
+        entries.compactMap(\.gameVersion).max { $0.compare($1,options:.numeric) == .orderedAscending } ?? "—"
+    }
     var summary: String {
         description.components(separatedBy: "\n").map { $0.trimmingCharacters(in:.whitespaces) }
             .filter { !$0.isEmpty }.suffix(3).joined(separator: " ")

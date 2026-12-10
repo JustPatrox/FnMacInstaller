@@ -45,10 +45,11 @@ extension AppDelegate {
         let installed = (try? InstallTransaction.existing(at: target)) != nil
         if !installed {
             profileStatus.stringValue = "Current: \(profile.title). This choice will be used for new installations."
-        } else if CompatibilityRuntime.supportsProfiles(target) {
+        } else if let template=Bundle.main.resourceURL?.appendingPathComponent("Fortnite.app"),
+                  !CompatibilityRuntime.needsUpdate(target,from:template) {
             profileStatus.stringValue = "Current: \(profile.title). Ready for the next launch."
         } else {
-            profileStatus.stringValue = "This installation needs a one-time component update. Quit Fortnite, then click Apply Profile. Your game and downloads are preserved."
+            profileStatus.stringValue = "Updated compatibility components are available. Quit Fortnite, then click Apply Profile. Your game and downloads are preserved."
         }
     }
     func updateProfileDescription() { profileDetail.stringValue = selectedCompatibilityProfile.detail }
@@ -72,21 +73,21 @@ extension AppDelegate {
     }
     @objc func applyProfile() {
         guard !busy, !checkingUpdates else { return }
+        guard let template = Bundle.main.resourceURL?.appendingPathComponent("Fortnite.app") else { return }
         let profile = selectedCompatibilityProfile, target = profileApplication()
         do {
             let installed = try InstallTransaction.existing(at: target) != nil
-            if !installed || CompatibilityRuntime.supportsProfiles(target) {
+            if !installed || !CompatibilityRuntime.needsUpdate(target,from:template) {
                 FnMacCompatibilityProfile.select(profile, in: FnMacOptions.defaults)
                 syncProfilesPanel(); return
             }
             try InstallTransaction.ensureClosed(target)
         } catch { alert("Compatibility Profile", error.localizedDescription); return }
-        guard let template = Bundle.main.resourceURL?.appendingPathComponent("Fortnite.app") else { return }
         busy = true; setBusyControls(true); profileSelector.isEnabled = false
         profileApplyButton.isEnabled = false; profileLocateButton?.isEnabled = false
         profileStatus.stringValue = "Updating compatibility components only…"
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try CompatibilityRuntime.enable(in: target, from: template) }
+            let result = Result { try CompatibilityRuntime.enable(in: target, from: template,supportedGameVersions:SupportedBuilds.supportedVersions) }
             DispatchQueue.main.async {
                 self.busy = false; self.setBusyControls(false); self.profileSelector.isEnabled = true
                 self.profileApplyButton.isEnabled = true; self.profileLocateButton?.isEnabled = true

@@ -267,9 +267,14 @@ extension AppDelegate {
         return scroll
     }
     func ownIPAPage() -> NSView {
-        let symbol=NSImageView();symbol.image=NSImage(systemSymbolName:"shippingbox.fill",accessibilityDescription:"IPA archive")
+        let symbol=NSImageView()
+        symbol.image=(InstallerSidebarSymbols.image("shippingbox.fill")?.copy() as? NSImage)
+        symbol.image?.isTemplate=true
+        symbol.imageScaling = .scaleProportionallyUpOrDown
         symbol.contentTintColor = .systemPurple
-        symbol.heightAnchor.constraint(equalToConstant:40).isActive=true
+        symbol.setAccessibilityIdentifier("installer.dropArchiveIcon")
+        symbol.setAccessibilityLabel("IPA archive")
+        NSLayoutConstraint.activate([symbol.widthAnchor.constraint(equalToConstant:40),symbol.heightAnchor.constraint(equalToConstant:40)])
         let instruction=label("Drop your .ipa file here",size:18,bold:true)
         let hint=label("Regular, Tweaked and KBM builds supported",size:12)
         hint.textColor = .secondaryLabelColor
@@ -285,7 +290,7 @@ extension AppDelegate {
         return view
     }
     func settingsPage() -> NSView {
-        let controller=OptionsWindowController(embedded:true,leadingView:profilesPanel(),additionalView:updatesPanel(),onReset:{ [weak self] in
+        let controller=OptionsWindowController(embedded:true,leadingView:profilesPanel(),additionalView:vertical([diagnosticsPanel(),updatesPanel()]),onReset:{ [weak self] in
             InstallerUpdatePreferences.reset();self?.syncUpdatePreferences();self?.syncProfilesPanel()
         });optionsController=controller
         let view=controller.window!.contentView!
@@ -374,7 +379,7 @@ extension AppDelegate {
         for (n,button) in navigation.enumerated() {button.state=n == index ? .on : .off}
         pageHeading.stringValue=["Install Fortnite","Use your own IPA","Settings"][index]
         pageSubtitle.stringValue=["Choose a version. We’ll download it and take care of the installation.",
-            "Install from a file you already have on your Mac.","Changes apply the next time you open Fortnite."][index]
+            "Install from a file you already have on your Mac.",FnMacOptions.settingsExplanation][index]
         destinationContainer.isHidden=index == 2;noticeContainer.isHidden=index == 2
         for (n,page) in pages.enumerated() {page.isHidden=n != index}
     }
@@ -407,11 +412,7 @@ extension AppDelegate {
     func installLocationText(_ url:URL) -> String { "Install to "+quotedOutputPath(url) }
     func quotedOutputPath(_ url:URL) -> String { "\""+url.path+"\"" }
     func latestVersion(in entries:[IPAEntry]) -> String {
-        let versions=entries.compactMap { entry -> String? in
-            guard let range=entry.name.range(of:"[0-9]+\\.[0-9]+",options:.regularExpression) else {return nil}
-            return String(entry.name[range])
-        }
-        return versions.max { $0.compare($1,options:.numeric) == .orderedAscending } ?? "—"
+        IPAEntry.latestVersion(in:entries)
     }
     var selectedEntry:IPAEntry? {
         let index=catalogSelector.indexOfSelectedItem
@@ -521,6 +522,22 @@ extension AppDelegate {
         }
         selectPage(1)
         flushChromeLayout()
+        func archiveIcon(in view:NSView) -> NSImageView? {
+            if let image=view as? NSImageView,image.accessibilityIdentifier()=="installer.dropArchiveIcon" {return image}
+            for child in view.subviews {if let found=archiveIcon(in:child) {return found}}
+            return nil
+        }
+        let archive=archiveIcon(in:drop)
+        let archiveFits=archive.map { icon in
+            guard let image=icon.image else{return false}
+            let fit=InstallerSymbolGeometry.fit(image.size,in:icon.bounds)
+            return icon.bounds.width==40 && icon.bounds.height==40 && min(fit.width,fit.height)>30 &&
+                icon.imageScaling == .scaleProportionallyUpOrDown
+        } ?? false
+        let diagnosticsInSettings=diagnosticStartButton.isDescendant(of:pages[2]) && !diagnosticMarkButton.isEnabled && !diagnosticStopButton.isEnabled && gameDiagnostic == nil
+        okay=okay && archiveFits && diagnosticsInSettings
+        print("DROP_ARCHIVE_ICON_LARGE_AND_PROPORTIONAL="+(archiveFits ? "PASS" : "FAIL"))
+        print("DIAGNOSTICS_OPTIONAL_IN_SETTINGS="+(diagnosticsInSettings ? "PASS" : "FAIL"))
         let before=pageHost.bounds.width
         toggleInstallerSidebar(nil);flushChromeLayout()
         let hidden = !chromeState.sidebarVisible && pageHost.bounds.width>before+150 && tabs.selectedSegment==1
@@ -546,7 +563,7 @@ extension AppDelegate {
         let updatesInSettings=updateButton.isDescendant(of:pages[2])
         let quoted=outputLabel.stringValue==installLocationText(outputURL)
         selectPage(2)
-        let settingsText=pageSubtitle.stringValue == "Changes apply the next time you open Fortnite."
+        let settingsText=pageSubtitle.stringValue == FnMacOptions.settingsExplanation
         okay=okay && aspects && round && updatesInSettings && quoted && settingsText
         profileSelector.selectItem(at: FnMacCompatibilityProfile.allCases.firstIndex(of: .classic)!); profileSelectionChanged()
         let profilePreview = selectedCompatibilityProfile == .classic && profileDetail.stringValue == FnMacCompatibilityProfile.classic.detail && profileDetail.stringValue.hasPrefix("Adds ") && profileStatus.stringValue.contains("Not applied")
