@@ -35,6 +35,13 @@ expect(!ReleaseUpdater.validVersion("../latest") && !ReleaseUpdater.validVersion
 var corrupt=bytes;corrupt[0]^=1
 rejects("TAMPERED_MANIFEST"){_ = try ReleaseUpdater.verifyManifest(corrupt,signature:signature,key:key.publicKey.rawRepresentation)}
 rejects("WRONG_KEY"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:signature,key:Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)}
+let trustedKeys=try ReleaseUpdater.keys(source)
+expect(trustedKeys.count==2 && trustedKeys.allSatisfy({$0.count==32}) && trustedKeys[0] != trustedKeys[1],"TWO_TRUSTED_UPDATE_KEYS")
+let secondary=Curve25519.Signing.PrivateKey(),secondarySignature=try secondary.signature(for:bytes)
+expect(try ReleaseUpdater.verifyManifest(bytes,signature:secondarySignature,keys:[Curve25519.Signing.PrivateKey().publicKey.rawRepresentation,secondary.publicKey.rawRepresentation]).build==nextBuild,"SECONDARY_KEY_ACCEPTED")
+expect(try ReleaseUpdater.verifyManifest(bytes,signature:signature,keys:[key.publicKey.rawRepresentation,secondary.publicKey.rawRepresentation]).build==nextBuild,"PRIMARY_KEY_ACCEPTED")
+rejects("UNTRUSTED_KEY_REJECTED"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:try Curve25519.Signing.PrivateKey().signature(for:bytes),keys:[key.publicKey.rawRepresentation,secondary.publicKey.rawRepresentation])}
+rejects("NO_KEYS_REJECTED"){_ = try ReleaseUpdater.verifyManifest(bytes,signature:signature,keys:[])}
 rejects("CORRUPT_PAYLOAD"){try ReleaseUpdater.verifyPayload(Data("corrupt".utf8),expected:installerPayload)}
 expect(!ReleaseUpdater.allowed(URL(string:"http://github.com/a")!) && !ReleaseUpdater.allowed(URL(string:"https://example.com/")!),"HTTPS_HOST_PINNING")
 expect(try ReleaseUpdater.compatibleGameVersions(["GameVersion":"44.00"]) == Set(["44.00"]),"LEGACY_GAME_VERSION_METADATA")

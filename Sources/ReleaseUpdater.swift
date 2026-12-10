@@ -34,7 +34,7 @@ struct GitHubRelease: Decodable {
 struct VerifiedUpdate {
     let manifest: UpdateManifest
     let release: GitHubRelease
-    let publicKey: Data
+    let publicKeys: [Data]
 }
 
 enum ReleaseUpdater {
@@ -52,11 +52,29 @@ enum ReleaseUpdater {
         guard bytes.count == 32 else { throw fail("The update verification key is missing or invalid.") }
         return bytes
     }
+    static let additionalKeyFiles = ["UpdatePublicKey-macbook.bin"]
+    static func keys(_ app: URL) throws -> [Data] {
+        var result = [try key(app)]
+        for name in additionalKeyFiles {
+            let url = app.appendingPathComponent("Contents/Resources/"+name)
+            guard fm.fileExists(atPath:url.path) else { continue }
+            let bytes = try Data(contentsOf:url)
+            guard bytes.count == 32 else { throw fail("The update verification key "+name+" is invalid.") }
+            result.append(bytes)
+        }
+        return result
+    }
     static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format:"%02x",$0) }.joined() }
     static func verifyManifest(_ bytes: Data, signature: Data, key: Data) throws -> UpdateManifest {
-        guard bytes.count <= 128*1024, signature.count == 64,
-              let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation:key),
-              publicKey.isValidSignature(signature, for:bytes) else { throw fail("The update manifest signature is invalid.") }
+        try verifyManifest(bytes,signature:signature,keys:[key])
+    }
+    static func verifyManifest(_ bytes: Data, signature: Data, keys: [Data]) throws -> UpdateManifest {
+        guard bytes.count <= 128*1024, signature.count == 64, !keys.isEmpty else { throw fail("The update manifest signature is invalid.") }
+        let trusted = keys.contains { key in
+            guard let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation:key) else { return false }
+            return publicKey.isValidSignature(signature, for:bytes)
+        }
+        guard trusted else { throw fail("The update manifest signature is invalid: it does not match any trusted update key.") }
         let manifest = try JSONDecoder().decode(UpdateManifest.self, from:bytes)
         guard manifest.schema == 1, manifest.repository == repository,
               manifest.build > 0, validVersion(manifest.version) else { throw fail("Unsupported update manifest.") }
@@ -136,11 +154,11 @@ enum ReleaseUpdater {
         guard validVersion(unsigned.version) else { throw fail("Invalid release version.") }
         // Pin the signature to the manifest's tag, so publishing another latest release mid-check cannot mix versions.
         let signature = try download(URL(string:base+"download/v"+unsigned.version+"/update-manifest.sig")!,limit:128)
-        let publicKey = try key(app)
-        let manifest = try verifyManifest(bytes,signature:signature,key:publicKey)
+        let publicKeys = try keys(app)
+        let manifest = try verifyManifest(bytes,signature:signature,keys:publicKeys)
         let release = try release(for:manifest)
         guard manifest.build > build(app) else { return nil }
-        return VerifiedUpdate(manifest:manifest,release:release,publicKey:publicKey)
+        return VerifiedUpdate(manifest:manifest,release:release,publicKeys:publicKeys)
     }
     static func payload(_ update: VerifiedUpdate, installer: Bool) throws -> (Data,UpdatePayload) {
         let expected = installer ? update.manifest.installer : update.manifest.compatibility
@@ -203,7 +221,7 @@ enum ReleaseUpdater {
         let candidate = stage.appendingPathComponent("Expanded/FnMacInstaller.app")
         let info = try plist(candidate.appendingPathComponent("Contents/Info.plist"))
         guard info["CFBundleIdentifier"] as? String == "local.fnmacinstaller.english", build(candidate) == manifest.build else { throw fail("The installer update has the wrong identity or build.") }
-        _ = try key(candidate)
+        _ = try keys(candidate)
         try command("/usr/bin/codesign",["--verify","--deep","--strict",candidate.path])
         try preserveQuarantine(from:target,to:candidate)
         let backup = stage.appendingPathComponent("Previous.app")

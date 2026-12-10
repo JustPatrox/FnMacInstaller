@@ -30,5 +30,7 @@ with tempfile.TemporaryDirectory(prefix='FnMacRelease-') as tmp:
  mf=out/'update-manifest.json';sig=out/'update-manifest.sig'
  mf.write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
  run(sign,'--sign',a.key.resolve(),mf,sig)
- run(sign,'--verify',r/'Assets/UpdatePublicKey.bin',mf,sig)
+ trusted=[r/'Assets'/n for n in ['UpdatePublicKey.bin','UpdatePublicKey-macbook.bin']]
+ if not any(subprocess.run([str(sign),'--verify',str(k),str(mf),str(sig)],capture_output=True).returncode==0 for k in trusted):raise SystemExit('UPDATE_MANIFEST_SIGNATURE=INVALID: the signing key matches no trusted update key.')
+ print('UPDATE_MANIFEST_SIGNATURE=VALID')
 print(f'RELEASE_ASSETS_OK version={v} build={build}')

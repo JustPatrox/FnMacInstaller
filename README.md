@@ -19,6 +19,7 @@ Version **2.0.9**, internal build **46**.
 - Bypass: every install now downloads the `FnMacBypass-V*.dylib` asset from the latest AlexGRDev/FnMacNativePort release, checks it against that release's `.sha256` asset and installs it as `Frameworks/FnMacBypass-V44.10.1.dylib` (the name the game binary links), replacing the IPA's copy. The installer no longer bundles a bypass.
 - If the release cannot be read, the download fails or the SHA-256 does not match, the install stops with an error. No older or cached bypass is used instead.
 - The bypass currently published in that release (V44.10.2) has not been verified in game.
+- Updates: the signed update manifest is accepted if it validates with either embedded Ed25519 key, JustPatrox's `UpdatePublicKey.bin` or AlexGRDev's `UpdatePublicKey-macbook.bin`. Any other signature is rejected and nothing is installed.
 
 ## 2.0.8
 
