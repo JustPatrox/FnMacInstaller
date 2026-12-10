@@ -5,7 +5,7 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.0.4**, internal build **41**.
+Working version: **2.0.5**, internal build **42**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
