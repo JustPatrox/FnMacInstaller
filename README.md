@@ -5,11 +5,21 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.0**, internal build **47**.
+Working version: **2.1.1**, internal build **48**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.1
+
+Version **2.1.1**, internal build **48**.
+
+- Corrects the 2.1.0 merge: the base compatibility library download from AlexGRDev's fixed HTTPS URL is active again during IPA installation, with SHA-256, size and ARM64 dylib validation before it is placed in the staged app and locally signed. A failed download, checksum or validation stops the installation; there is no silent fallback to an older bundled copy.
+- The managed base library replaces `Frameworks/FnMacBypass-V44.10.1.dylib`, as in the upstream installer. User-selected Advanced dylibs remain separate in `Frameworks/FnMacOptional/`; they are never selected or downloaded automatically.
+- This restores the fixed-URL flow from `fa6eec5`; a signed `latest.json` bypass manifest is not implemented. Existing installer update signatures and both trusted keys are unchanged.
+- **Settings → Repair installed Fortnite** is always visible and open immediately below Compatibility profile, above the general options, without an extra tab or disclosure. It updates the base library in an existing managed Fortnite.app without an IPA or asset redownload. It requires the game to be closed, prepares an APFS clone, preserves signing entitlements, signs/verifies the changed library and both app layers, then replaces atomically while retaining the previous application in a hidden `.noindex` backup. It does not change game settings, data containers, optional libraries or session storage. macOS may request keychain authorization after signing.
+- The repair and install paths use the same verified base download. A component-only auto-update still does not replace the embedded game's base library. No repair is run automatically; select Repair Base Library with Fortnite closed to apply it to an existing installation.
 
 ## 2.1.0
 

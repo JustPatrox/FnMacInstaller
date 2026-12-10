@@ -39,13 +39,16 @@ enum InstallTransaction {
         }
         if running { throw InstallTransactionError("Quit Fortnite before replacing this installation, then try again.") }
     }
+    @discardableResult
     static func commit(_ staged: URL, to target: URL, approved: InstallIdentity?,
-                       verify: (URL) throws -> Void, fault: (() throws -> Void)? = nil) throws {
+                       verify: (URL) throws -> Void, fault: (() throws -> Void)? = nil,
+                       preserveBackup:Bool = false, beforeReplace:(()throws->Void)? = nil) throws -> URL? {
         let lock = try ReleaseUpdater.acquireLock(target)
         defer { flock(lock,LOCK_UN); Darwin.close(lock) }
         let current = try existing(at:target)
         guard current == approved else { throw InstallTransactionError("The destination changed or replacement was not confirmed. Start installation again.") }
         try ensureClosed(target)
+        try beforeReplace?()
         guard let candidateID = try existing(at:staged) else { throw InstallTransactionError("The prepared application is missing.") }
         let backupFolder = target.deletingLastPathComponent().appendingPathComponent(".FnMacPrevious-"+UUID().uuidString+".noindex")
         let backup = backupFolder.appendingPathComponent("Previous.app")
@@ -71,6 +74,8 @@ enum InstallTransaction {
         }
         // This removes only the approved previous application, after verification.
         // Download containers, preferences and keychain items are never touched.
+        if preserveBackup,movedPrevious {return backup}
         try? fm.removeItem(at:backupFolder)
+        return nil
     }
 }

@@ -11,10 +11,35 @@ final class InstallerChromeState:ObservableObject {
     static let sidebarAnimationDuration:Double=0.25
 }
 
+private final class InstallerNativePaneHost:NSView {
+    let pane:NSView
+    let paneWidth:NSLayoutConstraint
+    init(_ pane:NSView) {
+        self.pane=pane
+        paneWidth=pane.widthAnchor.constraint(equalToConstant:0)
+        super.init(frame:.zero)
+        pane.translatesAutoresizingMaskIntoConstraints=false
+        addSubview(pane)
+        NSLayoutConstraint.activate([paneWidth,
+            pane.leadingAnchor.constraint(equalTo:leadingAnchor),
+            pane.topAnchor.constraint(equalTo:topAnchor),
+            pane.bottomAnchor.constraint(equalTo:bottomAnchor)])
+    }
+    required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
+    override func setFrameSize(_ newSize:NSSize) {
+        paneWidth.constant=newSize.width
+        super.setFrameSize(newSize)
+    }
+}
+
 struct InstallerNativePane:NSViewRepresentable {
     let pane:NSView
-    func makeNSView(context:Context) -> NSView {pane}
+    func makeNSView(context:Context) -> NSView {InstallerNativePaneHost(pane)}
     func updateNSView(_ view:NSView,context:Context) {}
+    func sizeThatFits(_ proposal:ProposedViewSize,nsView:NSView,context:Context)->CGSize? {
+        guard let width=proposal.width,let height=proposal.height else {return nil}
+        return CGSize(width:width,height:height)
+    }
 }
 
 struct InstallerChrome:View {
@@ -100,7 +125,7 @@ final class LaunchModel:ObservableObject {
     @Published var localSize=""
     @Published var advancedExpanded=false
     @Published var optionalDylibs:[OptionalDylib]=[]
-    @Published var dylibMessage="Add your own .dylib files. Nothing is downloaded automatically."
+    @Published var dylibMessage="Add your own optional .dylib files. The base compatibility library is managed separately."
     @Published var dylibError=false
     @Published var dylibWorking=false
     var chooseDylibs:()->Void={}
@@ -112,7 +137,7 @@ final class LaunchModel:ObservableObject {
     func removeDylib(_ id:UUID) {
         guard !busy else {return}
         optionalDylibs.removeAll{$0.id==id}
-        dylibError=false;dylibMessage=optionalDylibs.isEmpty ? "Add your own .dylib files. Nothing is downloaded automatically." : "Ready to include when you click Install IPA."
+        dylibError=false;dylibMessage=optionalDylibs.isEmpty ? "Add your own optional .dylib files. The base compatibility library is managed separately." : "Ready to include when you click Install IPA."
     }
     @Published var hasProgress=false
     var navigate:(Int)->Void={_ in};var select:(Int)->Void={_ in}

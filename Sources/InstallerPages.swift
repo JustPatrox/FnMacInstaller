@@ -306,7 +306,7 @@ extension AppDelegate {
         return stack
     }
     func settingsPage() -> NSView {
-        let controller=OptionsWindowController(embedded:true,leadingView:folded("Compatibility profile",profilesPanel()),
+        let controller=OptionsWindowController(embedded:true,leadingView:vertical([folded("Compatibility profile",profilesPanel()),repairPanel()]),
            additionalView:vertical([folded("Diagnostics",diagnosticsPanel()),folded("Installer updates",updatesPanel())]),onReset:{ [weak self] in
             InstallerUpdatePreferences.reset();self?.syncUpdatePreferences();self?.syncProfilesPanel()
         });optionsController=controller
@@ -441,6 +441,7 @@ extension AppDelegate {
         downloadButton.isEnabled = !value && !catalog.isEmpty;catalogSelector.isEnabled = !value && !catalog.isEmpty
         refreshButton.isEnabled = !value && catalogRequest == nil;updateButton.isEnabled = !value && !checkingUpdates
         profileSelector.isEnabled = !value; profileApplyButton.isEnabled = !value && !checkingUpdates; profileLocateButton?.isEnabled = !value
+        syncRepairPanel()
     }
     @objc func downloadSelected() {
         guard !busy,let entry=selectedEntry else{return};launcher.transferScene = .downloading;launcher.transferMessage=""
@@ -507,6 +508,7 @@ extension AppDelegate {
         setBusyControls(false)
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool {
+        if repairing {alert("Repair in progress","Please wait for repair to finish before closing.");return false}
         if launcher.dylibWorking {alert("Preparing optional dylibs","Please wait for the dylib operation to finish before closing.");return false}
         if replacementAction != nil {launcher.dismissTransfer();return true};guard busy else{catalogRequest?.cancel();return true}
         if isDownloading {

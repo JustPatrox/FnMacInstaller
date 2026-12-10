@@ -85,7 +85,7 @@ enum OptionalDylibs {
     }
     static func install(_ entries:[OptionalDylib],into app:URL)throws->(paths:[String],report:[String]) {
         try validateSelection(entries)
-        guard !entries.isEmpty else {return([], ["Optional dylibs: none selected; the IPA's bundled libraries are preserved."])}
+        guard !entries.isEmpty else {return([], ["Optional dylibs: none selected; no user-added libraries are installed."])}
         let fm=FileManager.default
         let frameworks=app.appendingPathComponent("Frameworks",isDirectory:true)
         let folder=frameworks.appendingPathComponent("FnMacOptional",isDirectory:true)

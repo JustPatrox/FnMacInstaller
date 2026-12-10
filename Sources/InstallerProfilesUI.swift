@@ -36,6 +36,7 @@ extension AppDelegate {
         profileTargetURL ?? outputURL.appendingPathComponent("Fortnite.app", isDirectory: true)
     }
     func syncProfilesPanel() {
+        defer {syncRepairPanel()}
         let profile = FnMacCompatibilityProfile.selected(in: FnMacOptions.defaults)
         profileSelector.selectItem(at: FnMacCompatibilityProfile.allCases.firstIndex(of: profile) ?? 0)
         updateProfileDescription()

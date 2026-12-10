@@ -153,8 +153,7 @@ enum Installer {
         var validation: BuildValidationReceipt?
         if patch {
             validation = try Compatibility.patchKnownBuild(bundle, allowUntested:allowUntested)
-            progress("Applying compatibility fixes and local signing…")
-            try Compatibility.prepare(bundle, scratch: scratch, validation:validation, optionalDylibs:optionalDylibs)
+            try Compatibility.prepare(bundle, scratch: scratch, validation:validation, optionalDylibs:optionalDylibs, progress:progress)
         }
         let signature = try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle.path], log: scratch.appendingPathComponent("signature.log"))
         if patch && signature.status != 0 {
@@ -393,14 +392,71 @@ enum Compatibility {
         return changes.isEmpty ? "Platform already compatible; local signature renewed" : changes.joined(separator: "; ")
     }
 
-    static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil, optionalDylibs:[OptionalDylib] = []) throws {
+    static let bypassLinkedName="FnMacBypass-V44.10.1.dylib"
+    static let bypassMaximumSize=64*1024*1024
+
+    struct DownloadedBypass {
+        let name:String
+        let version:String
+        let data:Data
+        var sha256:String {ReleaseUpdater.hash(data)}
+    }
+
+    static func downloadBypass(fetch:(URL,Int)throws->Data = {try ReleaseUpdater.download($0,limit:$1)})throws->DownloadedBypass {
+        let name=BypassDownload.name
+        guard BypassDownload.dylibURL.scheme=="https",BypassDownload.checksumURL.scheme=="https" else {
+            throw fail("The base compatibility library download URL is not HTTPS.")
+        }
+        let checksum:Data
+        do {checksum=try fetch(BypassDownload.checksumURL,1024)}
+        catch {throw fail("Could not download \(name).sha256: \(error.localizedDescription)")}
+        guard checksum.count<=1024,let expected=BypassDownload.digest(String(decoding:checksum,as:UTF8.self)) else {
+            throw fail("\(name).sha256 does not contain a valid SHA-256 digest.")
+        }
+        let data:Data
+        do {data=try fetch(BypassDownload.dylibURL,bypassMaximumSize)}
+        catch {throw fail("Could not download \(name): \(error.localizedDescription)")}
+        guard data.count<=bypassMaximumSize,BypassDownload.matches(data,digest:expected) else {
+            throw fail("\(name) failed SHA-256 verification. The installation was stopped.")
+        }
+        try OptionalDylibs.validate(data)
+        return DownloadedBypass(name:name,version:BypassDownload.version,data:data)
+    }
+
+    static func installBypass(_ bypass:DownloadedBypass,into app:URL)throws {
+        try OptionalDylibs.validate(bypass.data)
+        let keys:Set<URLResourceKey>=[.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey,.linkCountKey]
+        let appValues=try app.resourceValues(forKeys:keys)
+        guard appValues.isDirectory==true,appValues.isSymbolicLink != true else {throw fail("Invalid staged application folder.")}
+        let frameworks=app.appendingPathComponent("Frameworks",isDirectory:true)
+        if fm.fileExists(atPath:frameworks.path) || (try? frameworks.resourceValues(forKeys:keys).isSymbolicLink)==true {
+            let values=try frameworks.resourceValues(forKeys:keys)
+            guard values.isDirectory==true,values.isSymbolicLink != true else {throw fail("Invalid staged Frameworks folder.")}
+        } else {try fm.createDirectory(at:frameworks,withIntermediateDirectories:false)}
+        let target=frameworks.appendingPathComponent(bypassLinkedName)
+        if fm.fileExists(atPath:target.path) || (try? target.resourceValues(forKeys:keys).isSymbolicLink)==true {
+            let values=try target.resourceValues(forKeys:keys)
+            guard values.isRegularFile==true,values.isSymbolicLink != true,(values.linkCount ?? 1)==1 else {
+                throw fail("Invalid staged base compatibility library.")
+            }
+        }
+        try bypass.data.write(to:target,options:.atomic)
+        try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:target.path)
+    }
+
+    static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil, optionalDylibs:[OptionalDylib] = [], bypassFetcher:(URL,Int)throws->Data = {try ReleaseUpdater.download($0,limit:$1)}, progress:(String)->Void = {_ in}) throws {
+        try OptionalDylibs.validateSelection(optionalDylibs)
+        progress("Downloading and verifying base compatibility library…")
+        let bypass=try downloadBypass(fetch:bypassFetcher)
+        try installBypass(bypass,into:app)
         let optional=try OptionalDylibs.install(optionalDylibs,into:app)
+        progress("Applying compatibility fixes and local signing…")
         guard let iterator = fm.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey]) else {
             throw fail("Could not enumerate the bundle.")
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.1.0 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.1.1 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -411,6 +467,8 @@ enum Compatibility {
         }
         guard !binaries.isEmpty else { throw fail("The IPA contains no recognized binaries.") }
         report.append(validation?.report ?? "No tested-build receipt supplied.")
+        report.append("Base compatibility library: \(bypass.name), version \(bypass.version), downloaded from \(BypassDownload.dylibURL.absoluteString); input SHA-256 \(bypass.sha256) verified; installed as Frameworks/\(bypassLinkedName).")
+        report.append("The base library is managed independently of user-selected optional dylibs.")
         report.append(contentsOf:optional.report)
         report.append("Located the unique UTF-16 memory-configuration constant by content; RequiredEntitlements → OptionalEntitlements.")
         for binary in binaries {
@@ -538,6 +596,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     let profileTarget = NSTextField(labelWithString: "")
     var profileLocateButton: NSButton?
     var profileTargetURL: URL?
+    let repairButton=NSButton(title:"Repair Base Library",target:nil,action:nil)
+    let repairChooseButton=NSButton(title:"Choose Fortnite…",target:nil,action:nil)
+    let repairBackupButton=NSButton(title:"Show Backup",target:nil,action:nil)
+    let repairTarget=NSTextField(labelWithString:"")
+    let repairStatus=NSTextField(wrappingLabelWithString:"Ready. No IPA required.")
+    var repairBackupURL:URL?
+    var repairing=false
     var gameDiagnostic: GameDiagnostics?
     var diagnosticReportURL: URL?
     var diagnosticShortcut: DiagnosticShortcut?

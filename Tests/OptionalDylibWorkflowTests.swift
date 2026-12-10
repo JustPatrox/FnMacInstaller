@@ -61,7 +61,20 @@ try FileManager.default.createDirectory(at:fakeApp,withIntermediateDirectories:t
 try FileManager.default.copyItem(at:testRoot.appendingPathComponent("Game"),to:fakeApp.appendingPathComponent("Game"))
 try PropertyListSerialization.data(fromPropertyList:["CFBundleIdentifier":"local.fnmacfixture.game","CFBundleExecutable":"Game","CFBundlePackageType":"APPL","CFBundleName":"Fixture"],format:.xml,options:0).write(to:fakeApp.appendingPathComponent("Info.plist"))
 let localEntry=try OptionalDylibs.read(fixtureDylib)
-try Compatibility.prepare(fakeApp,scratch:testRoot,optionalDylibs:[localEntry])
+var baseRequests=[URL]()
+try Compatibility.prepare(fakeApp,scratch:testRoot,optionalDylibs:[localEntry],bypassFetcher:{url,limit in
+    baseRequests.append(url)
+    let bytes:Data
+    if url==BypassDownload.checksumURL {bytes=Data((ReleaseUpdater.hash(fixtureData)+"  "+BypassDownload.name+"\n").utf8)}
+    else if url==BypassDownload.dylibURL {bytes=fixtureData}
+    else {throw UpdateFailure(message:"Unexpected fixture URL")}
+    workflowCheck(bytes.count<=limit,"BASE_FIXTURE_RESPONSE_WITHIN_LIMIT")
+    return bytes
+})
+workflowCheck(baseRequests==[BypassDownload.checksumURL,BypassDownload.dylibURL],"BASE_LIBRARY_FETCH_SEPARATE_FROM_OPTIONAL_SELECTION")
+let baseLibrary=fakeApp.appendingPathComponent("Frameworks/"+Compatibility.bypassLinkedName)
+let optionalLibrary=fakeApp.appendingPathComponent("Frameworks/FnMacOptional/Fixture.dylib")
+workflowCheck(baseLibrary != optionalLibrary && FileManager.default.fileExists(atPath:baseLibrary.path) && FileManager.default.fileExists(atPath:optionalLibrary.path),"BASE_AND_USER_OPTIONAL_LIBRARIES_INSTALLED_SEPARATELY")
 let executableData=try Data(contentsOf:fakeApp.appendingPathComponent("Game"))
 let dependencies=try AdapterLoader.dependencies(AdapterLoader.commands(executableData))
 workflowCheck(dependencies.contains("@executable_path/Frameworks/FnMacOptional/Fixture.dylib") && AdapterLoader.paths.allSatisfy(dependencies.contains),"PREPARATION_LINKS_OPTIONAL_AND_EXISTING_ADAPTER_DEPENDENCIES")
@@ -70,4 +83,5 @@ workflowCheck(verified.status==0,"PREPARED_APP_DEEP_STRICT_SIGNATURE")
 workflowCheck(try Data(contentsOf:fixtureDylib)==fixtureData,"PREPARATION_PRESERVES_SOURCE_DYLIB")
 let report=try String(contentsOf:fakeApp.appendingPathComponent("FnMacInstaller-REPORT.txt"),encoding:.utf8)
 workflowCheck(report.contains(localEntry.sha256),"REPORT_RECORDS_SELECTED_DYLIB_HASH")
+workflowCheck(report.contains("Base compatibility library:") && report.contains("managed independently of user-selected optional dylibs"),"REPORT_SEPARATES_BASE_AND_OPTIONAL_LIBRARIES")
 print("ALL_OPTIONAL_DYLIB_WORKFLOW_TESTS_PASSED")
