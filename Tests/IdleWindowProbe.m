@@ -63,6 +63,13 @@ int main(void){@autoreleasepool {
             styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskResizable
             backing:NSBackingStoreBuffered defer:NO];
     settle(); if (!testTick) return 2; [testTick fire];settle();
+    // Before the fix the first tick also grew an already usable window to 1280x800.
+    // Compare width only: AppKit may add a titlebar to the content's height.
+    NSRect screen=(testWindow.screen ?: NSScreen.mainScreen).visibleFrame;
+    if (screen.size.width>=960 && screen.size.height>=780 &&
+        fabs(testWindow.contentView.bounds.size.width-900)>0.5) {
+        puts("SMALL_LANDSCAPE_SIZE=FAIL");return 1;
+    }
     NSUInteger initial=view.rebuilds;
     for(int i=0;i<3;i++){[testTick fire];settle();}
     NSUInteger idle=view.rebuilds-initial;

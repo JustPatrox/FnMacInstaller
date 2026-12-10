@@ -17,7 +17,24 @@ enum CompatibilityRuntime {
     static func needsUpdate(_ app:URL,from template:URL) -> Bool {
         let installed=ReleaseUpdater.build(app),shipped=ReleaseUpdater.build(template)
         guard installed<=shipped else {return false}
-        return !supportsProfiles(app) || installed<shipped
+        if !supportsProfiles(app) || installed<shipped {return true}
+        // This check only informs manual Apply Profile. During a pending release
+        // the window component can change without incrementing the build.
+        let relative="Contents/Resources/FnMacFrameCompat.dylib"
+        guard let bundled=frameBytes(template.appendingPathComponent(relative)) else {return false}
+        return frameBytes(app.appendingPathComponent(relative)) != bundled
+    }
+    private static func frameBytes(_ url:URL) -> Data? {
+        let fd=Darwin.open(url.path,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW)
+        guard fd >= 0 else {return nil}
+        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer {try? file.close()}
+        var st=stat()
+        guard fstat(fd,&st)==0, (st.st_mode&S_IFMT)==S_IFREG, st.st_size>0,
+              st.st_size<=2*1024*1024 else {return nil}
+        guard let data=try? file.read(upToCount:Int(st.st_size)+1),
+              data.count==Int(st.st_size) else {return nil}
+        return data
     }
     static func enable(in target: URL, from template: URL, supportedGameVersions:Set<String> = ["44.00"], fault: (() throws -> Void)? = nil) throws {
         let fm = FileManager.default
