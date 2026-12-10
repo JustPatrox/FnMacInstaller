@@ -392,13 +392,64 @@ enum Compatibility {
         return changes.isEmpty ? "Platform already compatible; local signature renewed" : changes.joined(separator: "; ")
     }
 
+    static let bypassRepository = "AlexGRDev/FnMacNativePort"
+    static let bypassLinkedName = "FnMacBypass-V44.10.1.dylib"
+    static let bypassMaximumSize = 64*1024*1024
+
+    struct LatestBypass {
+        let name: String
+        let tag: String
+        let data: Data
+    }
+
+    static func latestBypass() throws -> LatestBypass {
+        let api = URL(string: "https://api.github.com/repos/\(bypassRepository)/releases/latest")!
+        let release: GitHubRelease
+        do { release = try JSONDecoder().decode(GitHubRelease.self, from: ReleaseUpdater.download(api, limit: 256*1024)) }
+        catch { throw fail("Could not read the latest \(bypassRepository) release: \(error.localizedDescription)") }
+        guard !release.draft, !release.prerelease else { throw fail("The latest \(bypassRepository) release is not a published stable release.") }
+        let prefix = "https://github.com/\(bypassRepository)/releases/download/".lowercased()
+        let dylibs = release.files { $0.name.hasPrefix("FnMacBypass-V") && $0.name.hasSuffix(".dylib") }
+        guard dylibs.count == 1, let dylib = dylibs.first, !dylib.name.contains("/"),
+              dylib.size > 0, dylib.size <= bypassMaximumSize,
+              let checksum = release.files(where: { $0.name == dylib.name + ".sha256" }).first,
+              checksum.size > 0, checksum.size <= 1024,
+              [dylib, checksum].allSatisfy({ $0.browser_download_url.absoluteString.lowercased().hasPrefix(prefix) }) else {
+            throw fail("The latest \(bypassRepository) release (\(release.tag_name)) has no single FnMacBypass-V*.dylib with a matching .sha256 asset.")
+        }
+        let expected: String
+        do {
+            let text = String(decoding: try ReleaseUpdater.download(checksum.browser_download_url, limit: 1024), as: UTF8.self)
+            expected = (text.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? "").lowercased()
+        } catch { throw fail("Could not download \(checksum.name): \(error.localizedDescription)") }
+        guard expected.count == 64, expected.allSatisfy({ $0.isHexDigit }) else { throw fail("\(checksum.name) does not contain a valid SHA-256 digest.") }
+        let data: Data
+        do { data = try ReleaseUpdater.download(dylib.browser_download_url, limit: dylib.size) }
+        catch { throw fail("Could not download \(dylib.name): \(error.localizedDescription)") }
+        guard data.count == dylib.size, ReleaseUpdater.hash(data) == expected else {
+            throw fail("\(dylib.name) from \(release.tag_name) failed SHA-256 verification. The install was stopped.")
+        }
+        return LatestBypass(name: dylib.name, tag: release.tag_name, data: data)
+    }
+
+    static func installBypass(_ bypass: LatestBypass, into app: URL) throws {
+        let frameworks = app.appendingPathComponent("Frameworks", isDirectory: true)
+        try fm.createDirectory(at: frameworks, withIntermediateDirectories: true)
+        let target = frameworks.appendingPathComponent(bypassLinkedName)
+        if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+        try bypass.data.write(to: target, options: .atomic)
+        try fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: target.path)
+    }
+
     static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil) throws {
+        let bypass = try latestBypass()
+        try installBypass(bypass, into: app)
         guard let iterator = fm.enumerator(at: app, includingPropertiesForKeys: [.isRegularFileKey]) else {
             throw fail("Could not enumerate the bundle.")
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.0.8 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.0.9 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -409,6 +460,7 @@ enum Compatibility {
         }
         guard !binaries.isEmpty else { throw fail("The IPA contains no recognized binaries.") }
         report.append(validation?.report ?? "No tested-build receipt supplied.")
+        report.append("Bypass: \(bypass.name) from \(bypassRepository) \(bypass.tag), SHA-256 verified, installed as Frameworks/\(bypassLinkedName).")
         report.append("Located the unique UTF-16 memory-configuration constant by content; RequiredEntitlements → OptionalEntitlements.")
         for binary in binaries {
             report.append(binary.path.replacingOccurrences(of: app.path+"/", with: "") + ": " + (try retarget(binary)))

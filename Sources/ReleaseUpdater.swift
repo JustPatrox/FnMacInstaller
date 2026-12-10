@@ -29,6 +29,7 @@ struct GitHubRelease: Decodable {
     let draft: Bool
     let prerelease: Bool
     let assets: [ReleaseAsset]
+    func files(where match: (ReleaseAsset) -> Bool) -> [ReleaseAsset] { assets.filter(match) }
 }
 struct VerifiedUpdate {
     let manifest: UpdateManifest

@@ -5,11 +5,20 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.0.8**, internal build **45**.
+Working version: **2.0.9**, internal build **46**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.0.9
+
+Version **2.0.9**, internal build **46**.
+
+- Window: the title bar and its traffic-light buttons stay visible by default. The KBM tweak no longer forces borderless mode at launch. Set `FNMAC_SHOW_TITLEBAR` or the `ShowFortniteTitleBar` option to change it.
+- Bypass: every install now downloads the `FnMacBypass-V*.dylib` asset from the latest AlexGRDev/FnMacNativePort release, checks it against that release's `.sha256` asset and installs it as `Frameworks/FnMacBypass-V44.10.1.dylib` (the name the game binary links), replacing the IPA's copy. The installer no longer bundles a bypass.
+- If the release cannot be read, the download fails or the SHA-256 does not match, the install stops with an error. No older or cached bypass is used instead.
+- The bypass currently published in that release (V44.10.2) has not been verified in game.
 
 ## 2.0.8
 

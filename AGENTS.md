@@ -8,4 +8,6 @@
 - Keep both resource Info.plists, the preparation-report version and the README working-version marker synchronized via `Tools/SetVersion.py`. Rebuild the installer before claiming its displayed version changed. Do not change the installed game's version merely to update installer UI.
 - Rebuilding or publishing an already prepared version must not call BeginChange again to invent another release. Before publishing, archive its pending changelog notes under that version in the same source commit; publishing itself does not bump the version.
 - Publish only when the user requests it. Do not push, create a tag/release, or change the update channel just because a version was prepared.
+- No code comments in any new or modified code.
+- Commit messages: never include `Co-Authored-By:` lines or any reference to Claude, AI, an assistant or a co-author. Clean, direct messages without co-author trailers.
 - On a failed/offline release lookup, verify the actual published release before using `--published-tag`; do not assume a local/draft tag was published.
