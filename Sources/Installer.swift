@@ -59,7 +59,7 @@ enum Installer {
         }
     }
 
-    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, progress: (String) -> Void) throws -> Installation {
+    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, register: Bool = true, progress: (String) -> Void) throws -> Installation {
         guard input.isFileURL, input.pathExtension.lowercased() == "ipa",
               try input.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw InstallError(message: "Choose a local .ipa file.")
@@ -189,7 +189,7 @@ enum Installer {
                 if suffix > 999 { throw InstallError(message:"Too many applications with the same name in the selected output folder.") }
             }
         }
-        if patch { LSRegisterURL(finalApp as CFURL, true) }
+        if patch && register { LSRegisterURL(finalApp as CFURL, true) }
         return Installation(app: finalApp, launcher: nil, folder: out, signature: signature,
                             platforms: patch ? ["MacOSX"] : (info["CFBundleSupportedPlatforms"] as? [String] ?? []))
     }
@@ -225,13 +225,21 @@ enum Installer {
 enum Compatibility {
     static let fm = FileManager.default
     static func fail(_ message: String) -> InstallError { InstallError(message: message) }
+    // Discover the unique constant by content; never guess between matches.
+    static func memoryConstantOffset(_ binary: Data, old: Data) throws -> Int {
+        guard !old.isEmpty, let match = binary.range(of: old),
+              binary.range(of: old, in: match.upperBound..<binary.endIndex) == nil else {
+            throw fail("The memory-configuration constant is missing or ambiguous. No patch was applied.")
+        }
+        return match.lowerBound
+    }
     static func patchKnownBuild(_ app: URL) throws {
         let plist = app.appendingPathComponent("Info.plist")
         guard let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String:Any],
               info["CFBundleIdentifier"] as? String == "com.epicgames.FortniteGame",
               info["CFBundleShortVersionString"] as? String == "44.00",
               let name = info["CFBundleExecutable"] as? String else {
-            throw fail("Unsupported IPA. This installer targets the tested Fortnite 44.00 KBM build only.")
+            throw fail("Unsupported IPA. This installer targets the tested Fortnite 44.00 Regular, Tweaked and KBM builds only.")
         }
         let executable = app.appendingPathComponent(name)
         let handle = try FileHandle(forReadingFrom: executable)
@@ -240,17 +248,12 @@ enum Compatibility {
         while let data = try handle.read(upToCount: 1024*1024), !data.isEmpty { digest.update(data: data) }
         let hash = digest.finalize().map { String(format: "%02x", $0) }.joined()
         guard SupportedBuilds.accepts(hash) else {
-            throw fail("Unsupported executable SHA-256: " + hash + "\nUse a tested Fortnite 44.00 KBM IPA (original or corrected), not an already prepared app.")
+            throw fail("Unsupported executable SHA-256: " + hash + "\nUse a tested Fortnite 44.00 Regular, Tweaked or KBM IPA, not an already prepared app.")
         }
         let old = "RequiredEntitlements".data(using: .utf16LittleEndian)! + Data([0,0])
         let new = "OptionalEntitlements".data(using: .utf16LittleEndian)! + Data([0,0])
         var binary = try Data(contentsOf: executable)
-        let offset = 0x0d0b1f26
-        guard binary.count >= offset+old.count, binary[offset..<offset+old.count] == old,
-              binary.range(of: old)?.lowerBound == offset,
-              binary.range(of: old, in: (offset+old.count)..<binary.count) == nil else {
-            throw fail("The expected memory-configuration constant does not match. No patch was applied.")
-        }
+        let offset = try memoryConstantOffset(binary, old: old)
         binary.replaceSubrange(offset..<offset+old.count, with: new)
         try binary.write(to: executable, options: .atomic)
     }
@@ -372,7 +375,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 1.6.8 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.0.0 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -382,7 +385,7 @@ enum Compatibility {
             if headerIsMachO(head) { binaries.append(item) }
         }
         guard !binaries.isEmpty else { throw fail("The IPA contains no recognized binaries.") }
-        report.append("Verified known 44.00 KBM executable SHA-256 (original or corrected IPA). UTF-16 RequiredEntitlements → OptionalEntitlements at 0x0d0b1f26.")
+        report.append("Verified known 44.00 executable SHA-256. Located the unique UTF-16 memory-configuration constant by content; RequiredEntitlements → OptionalEntitlements.")
         for binary in binaries {
             report.append(binary.path.replacingOccurrences(of: app.path+"/", with: "") + ": " + (try retarget(binary)))
         }
@@ -471,8 +474,8 @@ final class DropArea: NSView {
     }
 
     private func highlight(_ active: Bool) {
-        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(active ? 0.22 : 0.075).cgColor
-        layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(active ? 0.85 : 0.36).cgColor
+        layer?.backgroundColor = NSColor.systemPurple.withAlphaComponent(active ? 0.22 : 0.075).cgColor
+        layer?.borderColor = NSColor.systemPurple.withAlphaComponent(active ? 0.85 : 0.36).cgColor
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -488,15 +491,25 @@ final class DropArea: NSView {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate {
     let heading = NSTextField(labelWithString: "FnMacInstaller")
     let headerIcon = NSImageView()
     let updateButton = NSButton(title: "Check for Updates…", target: nil, action: nil)
     var checkingUpdates = false
+    var preparedInstallerUpdate:PreparedInstallerUpdate?
+    let automaticChecksButton=NSButton(checkboxWithTitle:"Automatically check for updates",target:nil,action:nil)
+    let automaticDownloadsButton=NSButton(checkboxWithTitle:"Automatically download updates",target:nil,action:nil)
     let subtitle = NSTextField(labelWithString: "Prepare a Mac copy with local signing. No Apple ID required.")
     let drop = DropArea(frame: .zero)
     let choose = NSButton(title: "Choose IPA…", target: nil, action: nil)
     let optionsButton = NSButton(title: "Options…", target: nil, action: nil)
+    let profileSelector = NSPopUpButton()
+    let profileApplyButton = NSButton(title: "Apply Profile", target: nil, action: nil)
+    let profileDetail = NSTextField(wrappingLabelWithString: "")
+    let profileStatus = NSTextField(wrappingLabelWithString: "")
+    let profileTarget = NSTextField(labelWithString: "")
+    var profileLocateButton: NSButton?
+    var profileTargetURL: URL?
     var optionsController: OptionsWindowController?
     let status = NSTextField(wrappingLabelWithString: "Destination: /Applications")
     let outputButton = NSButton(title: "Choose Output…", target: nil, action: nil)
@@ -513,6 +526,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
     var busy = false
     var pending: URL?
+    let tabs = NSSegmentedControl(labels:["Download & Install", "Own IPA", "Settings"], trackingMode:.selectOne, target:nil, action:nil)
+    let pageIcon = InstallerHeaderIcon(frame:.zero)
+    let pageHeading = NSTextField(labelWithString:"Install Fortnite")
+    let pageSubtitle = NSTextField(wrappingLabelWithString:"Choose a version. We’ll download it and take care of the installation.")
+    var navigation:[NSButton]=[]
+    let chromeState=InstallerChromeState()
+    var chromeHost:NSView?
+    var chromeMainPane:NSView?
+    var installerToolbar:NSToolbar?
+    let progressContainer = NSView()
+    let destinationContainer = NSView()
+    let noticeContainer = NSView()
+    let pageHost = NSView()
+    var pages:[NSView]=[]
+    let catalogSelector = NSPopUpButton()
+    let catalogDescription = NSTextView()
+    let refreshButton = NSButton(title:"Refresh",target:nil,action:nil)
+    let downloadButton = InstallerActionButton(title:"Download & Install",target:nil,action:nil)
+    let catalogVersion = NSTextField(labelWithString:"")
+    let catalogStatus = NSTextField(labelWithString:"Loading the IPA catalog…")
+    let transferTitle = NSTextField(labelWithString:"Ready to install")
+    let transferBadge = InstallerStatusPill(labelWithString:"Ready")
+    let transferDetail = NSTextField(labelWithString:"Select an IPA to get started.")
+    let progressBar = NSProgressIndicator()
+    let pauseButton = NSButton(title:"Pause",target:nil,action:nil)
+    let cancelButton = NSButton(title:"Cancel",target:nil,action:nil)
+    let clearButton = NSButton(title:"Clear",target:nil,action:nil)
+    var catalog:[IPAEntry]=[]
+    var catalogRequest:IPATransfer?
+    var download:IPATransfer?
+    var downloaded:TemporaryIPA?
+    var paused=false
+    var cancelled=false
+    var isDownloading=false
+    var transferStarted=Date()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Finder's icon metadata is not sufficient when LaunchServices has cached a
@@ -578,187 +626,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 exit(appMatches && tileMatches ? 0 : 2)
             }
         }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 450),
-                          styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "FnMacInstaller"
-        window.isReleasedWhenClosed = false
-        window.center()
-
-        let content = NSView()
-        window.contentView = content
-        if let logo = Bundle.main.url(forResource: "fnmaclogo", withExtension: "png") { headerIcon.image = NSImage(contentsOf:logo) }
-        headerIcon.imageScaling = .scaleProportionallyUpOrDown
-        headerIcon.setAccessibilityLabel("FnMacInstaller logo")
-        updateButton.target = self
-        updateButton.action = #selector(manualUpdateCheck)
-        updateButton.bezelStyle = .rounded
-        updateButton.font = .systemFont(ofSize:11)
-        heading.font = .systemFont(ofSize: 29, weight: .semibold)
-        subtitle.font = .systemFont(ofSize: 13)
-        subtitle.textColor = .secondaryLabelColor
-        status.font = .systemFont(ofSize: 12)
-        status.textColor = .secondaryLabelColor
-        status.maximumNumberOfLines = 2
-
-        let vsyncDisclaimer = NSTextField(wrappingLabelWithString:
-            "It is recommended to keep VSync enabled in Fortnite. Turning it off may cause stuttering or unstable FPS.")
-        vsyncDisclaimer.font = .systemFont(ofSize: 11)
-        vsyncDisclaimer.textColor = .secondaryLabelColor
-        vsyncDisclaimer.isSelectable = true
-        vsyncDisclaimer.setAccessibilityIdentifier("installer.vsyncDisclaimer")
-
-        let symbol = NSImageView()
-        symbol.image = NSImage(systemSymbolName: "shippingbox.fill", accessibilityDescription: "IPA archive")?
-            .withSymbolConfiguration(.init(pointSize: 30, weight: .medium))
-        symbol.contentTintColor = .controlAccentColor
-        let instruction = NSTextField(labelWithString: "Drop your .ipa file here")
-        instruction.font = .systemFont(ofSize: 16, weight: .semibold)
-        let hint = NSTextField(labelWithString: "Fortnite 44.00 KBM • Apple Silicon • Original IPA preserved")
-        hint.font = .systemFont(ofSize: 12)
-        hint.textColor = .secondaryLabelColor
-        let dropContents = NSStackView(views: [symbol, instruction, hint])
-        dropContents.orientation = .vertical
-        dropContents.alignment = .centerX
-        dropContents.spacing = 9
-        drop.addSubview(dropContents)
-
-        choose.target = self
-        choose.action = #selector(pick)
-        choose.bezelStyle = .rounded
-        choose.keyEquivalent = "\r"
-        optionsButton.target = self
-        optionsButton.action = #selector(showOptions)
-        optionsButton.bezelStyle = .rounded
-        optionsButton.setAccessibilityIdentifier("installer.options")
-        let actions = NSStackView(views: [choose, optionsButton])
-        actions.orientation = .horizontal
-        actions.alignment = .centerY
-        actions.distribution = .fillEqually
-        actions.spacing = 12
-        outputButton.target = self
-        outputButton.action = #selector(pickOutput)
-        outputButton.bezelStyle = .rounded
-        outputLabel.stringValue = outputURL.path
-        outputLabel.font = .systemFont(ofSize: 11)
-        outputLabel.textColor = .secondaryLabelColor
-        outputLabel.maximumNumberOfLines = 2
-        outputLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        status.stringValue = "Ready to install."
-        spinner.style = .spinning
-        spinner.controlSize = .small
-        spinner.isDisplayedWhenStopped = false
-        for v in [heading, headerIcon, subtitle, drop, actions, status, spinner, outputButton, outputLabel, updateButton, vsyncDisclaimer] { content.addSubview(v) }
-        for v in [heading, headerIcon, subtitle, drop, actions, status, spinner, outputButton, outputLabel, updateButton, vsyncDisclaimer, dropContents] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-        }
-        NSLayoutConstraint.activate([
-            heading.topAnchor.constraint(equalTo: content.topAnchor, constant: 25),
-            headerIcon.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant:27),
-            headerIcon.topAnchor.constraint(equalTo:content.topAnchor,constant:23),
-            headerIcon.widthAnchor.constraint(equalToConstant:56),
-            headerIcon.heightAnchor.constraint(equalToConstant:56),
-            heading.leadingAnchor.constraint(equalTo: headerIcon.trailingAnchor, constant: 12),
-            subtitle.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
-            subtitle.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 5),
-            drop.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 21),
-            drop.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant:27),
-            drop.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -27),
-            drop.heightAnchor.constraint(equalToConstant: 150),
-            dropContents.centerXAnchor.constraint(equalTo: drop.centerXAnchor),
-            dropContents.centerYAnchor.constraint(equalTo: drop.centerYAnchor),
-            actions.topAnchor.constraint(equalTo: drop.bottomAnchor, constant: 16),
-            actions.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            choose.widthAnchor.constraint(greaterThanOrEqualToConstant: 116),
-            optionsButton.widthAnchor.constraint(equalTo: choose.widthAnchor),
-            outputButton.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 15),
-            outputButton.leadingAnchor.constraint(equalTo: drop.leadingAnchor),
-            outputLabel.leadingAnchor.constraint(equalTo: outputButton.trailingAnchor, constant: 12),
-            outputLabel.trailingAnchor.constraint(equalTo: drop.trailingAnchor),
-            outputLabel.centerYAnchor.constraint(equalTo: outputButton.centerYAnchor),
-            status.topAnchor.constraint(equalTo: outputButton.bottomAnchor, constant: 15),
-            status.leadingAnchor.constraint(equalTo: drop.leadingAnchor),
-            status.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -8),
-            spinner.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            spinner.trailingAnchor.constraint(equalTo: drop.trailingAnchor),
-            updateButton.topAnchor.constraint(equalTo:status.bottomAnchor,constant:12),
-            updateButton.centerXAnchor.constraint(equalTo:content.centerXAnchor),
-            vsyncDisclaimer.topAnchor.constraint(equalTo:updateButton.bottomAnchor,constant:16),
-            vsyncDisclaimer.leadingAnchor.constraint(equalTo:drop.leadingAnchor),
-            vsyncDisclaimer.trailingAnchor.constraint(equalTo:drop.trailingAnchor),
-            vsyncDisclaimer.bottomAnchor.constraint(lessThanOrEqualTo:content.bottomAnchor,constant:-20)
-        ])
-        drop.receive = { [weak self] url in self?.start(url) ?? false }
-        // Validate geometry before showing/activating a window, so a CLI test
-        // cannot steal focus from a game that is currently being played.
+        buildInterface()
         if CommandLine.arguments.contains("--ui-layout-check") {
-            content.layoutSubtreeIfNeeded()
-            let group = actions.convert(actions.bounds, to: content)
-            let centered = abs(group.midX - content.bounds.midX) < 1
-            let notice = vsyncDisclaimer.convert(vsyncDisclaimer.bounds,to:content)
-            let updateFrame = updateButton.convert(updateButton.bounds,to:content)
-            let expectedHeight = vsyncDisclaimer.cell?.cellSize(forBounds:NSRect(x:0,y:0,width:notice.width,height:1000)).height ?? 0
-            let noticeFits = !vsyncDisclaimer.isHidden && notice.width > 0 && notice.height+1 >= expectedHeight &&
-                content.bounds.contains(notice) && notice.maxY <= updateFrame.minY-12
-            let originalSize = content.bounds.size == NSSize(width:620,height:450)
-            print("INSTALL_ACTIONS_CENTERED=" + (centered ? "PASS" : "FAIL"))
-            print("INSTALL_ACTIONS_COUNT=\(actions.arrangedSubviews.count)")
-            print("INSTALL_ORIGINAL_WINDOW_SIZE=" + (originalSize ? "PASS" : "FAIL"))
-            print("INSTALL_VSYNC_DISCLAIMER=" + (noticeFits ? "PASS" : "FAIL"))
-            print("INSTALL_DISCLAIMER_TEXT=" + vsyncDisclaimer.stringValue)
-            exit(centered && actions.arrangedSubviews.count == 2 && originalSize && noticeFits ? 0 : 2)
+            exit(checkInterface() ? 0 : 2)
         }
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        if let pending { _ = start(pending); self.pending = nil }
-        if CommandLine.arguments.contains("--preview-options") { showOptions() }
+        NSApp.activate(ignoringOtherApps:true)
+        if let pending { selectPage(1); _ = start(pending); self.pending=nil }
+        if CommandLine.arguments.contains("--preview-options") { selectPage(2) }
         if !CommandLine.arguments.contains("--skip-updates") {
+            refreshCatalog()
             DispatchQueue.main.asyncAfter(deadline:.now()+2) { self.checkForUpdates(manual:false) }
         }
-        if let option = CommandLine.arguments.firstIndex(of: "--preview-completion"), CommandLine.arguments.count > option+1 {
-            let folder = URL(fileURLWithPath: CommandLine.arguments[option+1], isDirectory: true)
-            finished(Installation(app: folder.appendingPathComponent("Game.app"), launcher: nil, folder: folder,
-                                  signature: CommandResult(status: 0, log: ""), platforms: ["MacOSX"]))
+        if let option=CommandLine.arguments.firstIndex(of:"--preview-completion"),CommandLine.arguments.count > option+1 {
+            let folder=URL(fileURLWithPath:CommandLine.arguments[option+1],isDirectory:true)
+            finished(Installation(app:folder.appendingPathComponent("Fortnite.app"),launcher:nil,folder:folder,
+                signature:CommandResult(status:0,log:""),platforms:["MacOSX"]))
         }
     }
 
-    @objc func showOptions() {
-        if optionsController == nil { optionsController = OptionsWindowController() }
-        optionsController?.showWindow(nil)
-        optionsController?.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
+    @objc func showOptions() { selectPage(2) }
 
     @objc func manualUpdateCheck() { checkForUpdates(manual:true) }
     func checkForUpdates(manual:Bool) {
-        guard !busy && !checkingUpdates else { return }
-        checkingUpdates=true;updateButton.isEnabled=false
+        guard !busy && !checkingUpdates && InstallerUpdatePreferences.shouldCheck(manual:manual) else{return}
+        checkingUpdates=true;updateButton.isEnabled=false;updateButton.title="Checking…"
+        let cached=preparedInstallerUpdate
         DispatchQueue.global(qos:.utility).async {
-            let result=Result { try ReleaseUpdater.latest(for:Bundle.main.bundleURL,force:manual) }
+            let result:Result<(VerifiedUpdate?,PreparedInstallerUpdate?),Error>=Result {
+                guard let update=try ReleaseUpdater.latest(for:Bundle.main.bundleURL,force:manual) else{return(nil,nil)}
+                guard InstallerUpdatePreferences.downloads() else{return(update,nil)}
+                if let cached,cached.build==update.manifest.build,cached.payload.sha256==update.manifest.installer.sha256 {
+                    return(update,cached)
+                }
+                let (data,payload)=try ReleaseUpdater.payload(update,installer:true)
+                return(update,PreparedInstallerUpdate(version:update.manifest.version,build:update.manifest.build,data:data,payload:payload))
+            }
             DispatchQueue.main.async {
-                self.checkingUpdates=false;self.updateButton.isEnabled=true
-                guard !self.busy else { return }
+                self.checkingUpdates=false;self.updateButton.isEnabled = !self.busy;self.updateButton.title="Check for Updates…"
+                guard !self.busy else{return}
                 switch result {
-                case .success(let update):
-                    if let update { self.offerUpdate(update) }
-                    else if manual { self.alert("You're up to date", "No newer signed release is available on GitHub.") }
+                case .success(let (update,prepared)):
+                    self.preparedInstallerUpdate=prepared
+                    if let update {self.offerUpdate(update)}
+                    else if manual {self.alert("You're up to date","No newer signed release is available on GitHub.")}
                 case .failure(let error):
-                    if manual { self.alert("Update check did not complete",error.localizedDescription) }
+                    if manual {self.alert("Update check did not complete",error.localizedDescription)}
                 }
             }
         }
     }
     func offerUpdate(_ update:VerifiedUpdate) {
         let dialog=NSAlert();dialog.messageText="FnMacInstaller "+update.manifest.version+" is available"
-        dialog.informativeText="Download and install the verified update from JustPatrox/FnMacInstaller?"
+        dialog.informativeText=preparedInstallerUpdate?.build == update.manifest.build ? "The verified update is downloaded. Install it now?" : "Download and install the verified update from JustPatrox/FnMacInstaller?"
         dialog.addButton(withTitle:"Update Now");dialog.addButton(withTitle:"Later")
         dialog.beginSheetModal(for:window) { answer in
             guard answer == .alertFirstButtonReturn && !self.busy else { return }
             self.busy=true;self.choose.isEnabled=false;self.drop.enabled=false;self.outputButton.isEnabled=false;self.updateButton.isEnabled=false
-            self.spinner.startAnimation(nil);self.status.stringValue="Downloading and verifying update…"
+            self.spinner.startAnimation(nil);self.status.stringValue=self.preparedInstallerUpdate?.build == update.manifest.build ? "Installing verified update…" : "Downloading and verifying update…"
             let target=Bundle.main.bundleURL
+            let prepared=self.preparedInstallerUpdate
+            self.preparedInstallerUpdate=nil
             DispatchQueue.global(qos:.userInitiated).async {
                 let result=Result {
-                    let (data,payload)=try ReleaseUpdater.payload(update,installer:true)
+                    let data:Data,payload:UpdatePayload
+                    if let prepared,prepared.build==update.manifest.build,prepared.payload.sha256==update.manifest.installer.sha256 {
+                        data=prepared.data;payload=prepared.payload
+                    } else {(data,payload)=try ReleaseUpdater.payload(update,installer:true)}
                     try ReleaseUpdater.applyInstaller(data,expected:payload,manifest:update.manifest,to:target)
                 }
                 DispatchQueue.main.async {
@@ -783,7 +717,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard urls.count == 1, let file = urls.first else { return }
-        if window == nil { pending = file } else { _ = start(file) }
+        if window == nil { pending = file } else { selectPage(1); _ = start(file) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !busy }
@@ -814,7 +748,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.beginSheetModal(for: window) { result in
             if result == .OK, let url = panel.url {
                 self.outputURL = url.standardizedFileURL
-                self.outputLabel.stringValue = self.outputURL.path
+                self.outputLabel.stringValue = self.installLocationText(self.outputURL)
                 self.outputLabel.toolTip = self.outputURL.path
                 UserDefaults.standard.set(self.outputURL.path, forKey: "OutputDirectory")
             }
@@ -840,6 +774,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } catch { alert("Installation not started",error.localizedDescription);return false }
         busy = true
+        setInstallationState(file.deletingPathExtension().lastPathComponent.replacingOccurrences(of:"_",with:" ").replacingOccurrences(of:"-",with:" "))
         choose.isEnabled = false
         outputButton.isEnabled = false
         let selectedOutput = outputURL
@@ -849,11 +784,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
                 try Installer.extract(file, to: selectedOutput, patch: true, replacement:replacement) { message in
-                    DispatchQueue.main.async { self.status.stringValue = message }
+                    DispatchQueue.main.async { self.status.stringValue = message; self.transferDetail.stringValue = message }
                 }
             }
             DispatchQueue.main.async {
+                self.downloaded?.cleanup(); self.downloaded=nil
                 self.busy = false
+                self.finishProgress(success: { if case .success = result { return true }; return false }())
                 self.drop.enabled = true
                 self.choose.isEnabled = true
                 self.outputButton.isEnabled = true
@@ -915,6 +852,18 @@ if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--check-upda
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--default-destination" {
     do { print("DEFAULT_OUTPUT=" + (try Installer.destination()).path); exit(0) }
     catch { FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8)); exit(1) }
+}
+
+// Full preparation and signature verification without launching/registering a game.
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--verify-ipa" {
+    do {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent("FnMacVerify-"+UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        defer {try? FileManager.default.removeItem(at:root)}
+        _=try Installer.extract(URL(fileURLWithPath:CommandLine.arguments[2]),to:root,patch:true,register:false,progress:{print($0)})
+        print("IPA_PREPARATION_AND_SIGNATURE=PASS; TEMPORARY_COPY_REMOVED")
+    } catch {FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8));exit(1)}
+    exit(0)
 }
 
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--validate-build" {

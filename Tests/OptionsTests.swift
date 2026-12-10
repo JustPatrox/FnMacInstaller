@@ -79,6 +79,10 @@ func control(_ view:NSView?,key:String)->NSButton? {
  if let b=view as? NSButton,(b.identifier?.rawValue == key || b.title == key){return b}
  return view.subviews.lazy.compactMap{control($0,key:key)}.first
 }
+for definition in FnMacOptions.definitions {
+ let button=control(options.window?.contentView,key:definition.key)!
+ check(button.font.map{NSFontManager.shared.traits(of:$0).contains(.boldFontMask)} ?? false,"SETTING_TITLE_BOLD_"+definition.key)
+}
 let rpc=control(options.window?.contentView,key:FnMacOptions.discordRPCKey)!
 check(rpc.state == .on,"RPC_CHECKBOX_DEFAULT_ON")
 rpc.performClick(nil)

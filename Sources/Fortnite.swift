@@ -156,6 +156,9 @@ if linked {
     config.environment = ["DYLD_INSERT_LIBRARIES": adapters.map(\.path).joined(separator: ":")]
     print("ADAPTER_LOADING=LEGACY_ENVIRONMENT")
 }
+// Feature profiles remain in preferences across signed runtime updates; no
+// historical executables, library swaps or session-store downgrades are needed.
+print("COMPATIBILITY_PROFILE=" + FnMacCompatibilityProfile.selected(in: FnMacOptions.defaults).rawValue)
 // Native preferences are passed explicitly into the sandboxed game process.
 config.environment.merge(FnMacOptions.launchEnvironment) { _, new in new }
 config.environment["FNMAC_SESSION_CHANNEL"] = sessionChannel

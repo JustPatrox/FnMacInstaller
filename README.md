@@ -2,11 +2,17 @@
 <h1 align="center">FnMacInstaller</h1>
 <p align="center">Easy Fortnite Mac installer for FnMacAssistant without Apple ID or any other programs</p>
 
+## 2.0.0
+
+This release introduces the redesigned **Install Fortnite / Use your IPA / Settings** interface, direct catalog downloads with progress and pause/cancel controls, support for the tested Regular/Tweaked/KBM variants, and compatibility profiles including **1.6.4 (Temporary)**. Updates use the existing pinned signing key. The public version is **2.0.0**, internal build **37**.
+
+Profiles select current-runtime feature sets inspired by earlier versions, not exact historical binaries. Game downloads and the session vault are preserved by compatibility updates. Profile-enabled components may need a one-time activation from Settings with Fortnite closed. Recommended remains the default; this release does not claim a universal stutter fix.
+
 ## Download
 
 Get the **DMG** from [Releases](https://github.com/JustPatrox/FnMacInstaller/releases/latest). Drag **FnMacInstaller.app → Applications**, then open it.
 
-Supply a tested **Fortnite 44.00 KBM IPA**, either the original or **Fortnite-44.00_KBM_fixed.ipa**. Both executable identities are checked by exact SHA-256; unknown/reprepared builds are rejected rather than patched at guessed offsets. Default destination: **`/Applications/Fortnite.app`**. If a FnMacInstaller installation already exists there, the installer asks **Replace / Cancel** instead of making a numbered copy. Quit that installation first. Changed destinations and unrelated applications are rejected.
+Use **Install Fortnite** to select an IPA from the live FnMacAssistant catalog, read its description, then download and install it in one step. **Use your IPA** accepts an existing local file or drag-and-drop. Regular fixed, Tweaked fixed, KBM fixed and the original supplied KBM executable are checked by exact SHA-256; unknown/reprepared builds are rejected. The unique memory-configuration constant is located by content, not a fixed offset. Default destination: **`/Applications/Fortnite.app`**. If a FnMacInstaller installation already exists there, the installer asks **Replace / Cancel** instead of making a numbered copy. Quit that installation first. Changed destinations and unrelated applications are rejected.
 
 ### Corrected 44.00 IPA
 
@@ -16,7 +22,9 @@ To use game-side changes from the corrected IPA, update the installer and instal
 
 ## Features
 
-- English drag-and-drop interface, selectable output folder, **Open / Open Folder / Done**.
+- English sidebar navigation: **Install Fortnite**, **Use your IPA**, **Settings**. Selectable output folder and **Open / Open Folder / Done**.
+- Streaming HTTPS IPA download with byte/percentage progress, **Pause / Resume / Cancel**, bounded size and a private temporary folder. Temporary downloads are removed after success, failure or cancellation; user-selected source IPAs are never removed. Unknown download sizes show indeterminate progress.
+- Navigation and button design adapted from [FnMacAssistant](https://github.com/isacucho/FnMacAssistant); see `THIRD_PARTY_NOTICES/FnMacAssistant.txt`. No game IPA is bundled with the installer.
 - One self-contained **Fortnite.app**; launch it normally, without a separate PlayFn app.
 - **Fortnite** name in the Dock and application menu.
 - Unlocked window proportions, including square and tall windows; renderer refresh after resizing. Minimum content size: 480×320.
@@ -28,7 +36,9 @@ To use game-side changes from the corrected IPA, update the installer and instal
 
 ## Updates
 
-The installer checks the latest stable GitHub release in the background. **Check for Updates…** forces a check; **Update Now** downloads, verifies, installs and relaunches the installer.
+**Settings → Updates** shows the current installer version/build, automatic-check and automatic-download preferences, **Check for Updates…**, and **Open Releases**. Both automatic options default to on. Automatic downloads only stage a signature/hash-verified installer payload in memory; **Update Now** is still required before applying it. Turning off automatic checks does not prevent a manual check. Only the signed stable release endpoint is used; there is no channel selector.
+
+These preferences control the installer, not the game's separate compatibility updater described below. An older installer version alone does not prove which compatibility build is currently installed in Fortnite.app.
 
 Fortnite's startup component checks for compatibility fixes at most once every six hours, before starting the game. Valid fixes update only the native startup component, three adapters and their verification key. The original embedded game is preserved. Updates use APFS cloning and an atomic bundle swap with rollback on failure. A failed/offline check does not stop game startup. Close other copies of Fortnite before opening this installation.
 
@@ -80,7 +90,7 @@ The original iOS code may start `SKReceiptRefreshRequest` automatically. That AP
 
 ## Options and macOS window title bar (1.6.0)
 
-`Choose IPA…` and `Options…` form one centered action row. Options opens a resizable, scrollable window whose sections start at the top; settings are defined by descriptors so more sections/rows can be added without replacing the window.
+`Settings` is a dedicated sidebar page. All sections stay packed at the top and scroll when needed. The settings descriptors and preference domain are shared with the existing launcher; changing the installer UI does not reset saved choices.
 
 `Show macOS title bar and window buttons` is **on by default**. Disable it for a clean Fortnite window without native red/yellow/green controls or title. Previously saved explicit choices are preserved. It controls only macOS window chrome, not Fortnite's Jugar/Season/Shop navigation. The choice is saved on this Mac and applies on the next game launch; no IPA reinstall is needed. The unsandboxed installer/launcher share a small preferences domain. The launcher passes the selected boolean explicitly and aligns the KBM IPA’s existing borderless setting through a volatile NSArgumentDomain override, before its window constructors run. Saved in-game borderless preferences are not overwritten. Fullscreen remains managed by macOS; resizing and scene delegates are preserved.
 
@@ -117,7 +127,7 @@ defaults write local.fnmacinstaller.options DiscordRichPresenceEnabled -bool tru
 ## Requirements and status
 
 - Apple Silicon. Tested locally on an **M4 / macOS 27**; other hardware/OS versions are not verified.
-- One of the two exact decrypted Fortnite 44.00 KBM executables in `Sources/SupportedBuilds.swift` (original or corrected IPA).
+- One of the four exact decrypted Fortnite 44.00 executables in `Sources/SupportedBuilds.swift` (Regular fixed, Tweaked fixed, KBM fixed or original supplied KBM). Preparation/signatures were tested; this is not a claim that every variant has been tested in an online match.
 - APFS destination for automatic compatibility updates.
 - Local ad-hoc signing uses **no Apple ID, Sideloadly or PlumeImpactor**. This remains a **sideloaded installation**, not an unsigned app or an official native Mac build.
 - No global macOS protections are disabled. The audio fix is playback-only; microphone/voice chat are not enabled. A new installation may ask for Epic sign-in.
@@ -141,7 +151,7 @@ Requires Xcode command-line tools on macOS:
 Keep the existing signing private key backed up outside the repository. Losing it prevents already-installed clients from trusting a replacement update channel automatically.
 
 ```sh
-python3 Tools/SetVersion.py 1.5.5 23  # example: next version and monotonically increasing build
+python3 Tools/SetVersion.py 2.0.1 38  # example: next version and monotonically increasing build
 # Edit the source, then commit the version/source changes.
 ./Tools/Publish.sh /absolute/path/to/update-private.key
 ```
@@ -200,3 +210,16 @@ The window adapter skips redundant drawable rebuilds and moves bounded resize-lo
 
 Performance settings (1.6.8)
 Recommended frame pacing is on by default: VSync is enabled at startup and lobby rendering is capped at 60 FPS (lower existing lobby limits are preserved). The match FPS setting and graphics quality are not changed. VSync may limit presentation to the display refresh rate. Disable the option to stop enforcing these settings, then adjust them in Fortnite if desired. The original INI is backed up locally as .fnmac-pacing-v1.original. This addresses measured uneven presentation and excess frontend rendering; shader compilation, downloads and hardware limits can still cause stalls.
+
+### Compatibility profiles
+
+Settings → **Compatibility Profile** switches the next-launch feature set without reinstalling the IPA or redownloading maps:
+
+- **Recommended (current)**: adds the latest compatibility improvements and configurable frame pacing.
+- **Classic (1.6.0-style)**: adds the core Mac compatibility feature set.
+- **1.6.4 (Temporary)**: adds the 1.6.4-style window refresh method for temporary compatibility testing.
+- **Continue Run (1.6.5-style)**: adds the Continue Run / Infinites transition fix.
+
+These are curated feature sets in one current runtime, **not exact historical binaries** or a guaranteed performance fix. Session storage, audio, input and RPC implementations remain current in every profile. The temporary 1.6.4 profile selects its unconditional window/drawable refresh policy; current bounded background diagnostics are retained. It uses the pre-Continue-Run feature set and leaves saved VSync settings unchanged. Profile schema 2 triggers a component-only update for older runtimes before this new policy can be selected. The shared preference survives installer/game-component updates. Select a profile and press **Apply Profile**; an already running game is unaffected until its next launch. Reset to Defaults selects Recommended again.
+
+For an existing installation without profile support, select its outer Fortnite.app and quit the game before Apply Profile. The installer performs a one-time, verified, transactional replacement of only the bundled bootstrap and three compatibility adapters. It keeps the embedded game executable, downloaded data and session vault untouched, rejects a newer runtime/different update key, and rolls back on failure. Later switches only save a preference and do not re-sign the application. No historical release downloads or extra IPAs are needed.

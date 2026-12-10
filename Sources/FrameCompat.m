@@ -10,6 +10,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+// The temporary 1.6.4 profile restores its unconditional drawable refresh
+// policy. Keep current bounded/background diagnostics and session components.
+// Read once before the first UI callback; no per-frame environment lookups.
+static BOOL legacy164Refresh;
 
 // Catalyst can keep reporting a portrait interfaceOrientation even when its scene
 // coordinate space is landscape. Correct that getter in this process only, so the
@@ -125,7 +132,7 @@ static void refreshRenderView(id view, NSUInteger depth, BOOL forceRefresh) {
             }
             FnMacDrawableState *previous=objc_getAssociatedObject(view,&DrawableStateKey);
             BOOL changed=!previous || previous.layer!=layer || !CGSizeEqualToSize(previous.size,bounds.size) || previous.scale!=scale;
-            if(forceRefresh || changed || invalid) {
+            if(legacy164Refresh || forceRefresh || changed || invalid) {
                 ((void(*)(id,SEL))objc_msgSend)(view,sel_registerName("setNeedsLayout"));
                 ((void(*)(id,SEL))objc_msgSend)(view,sel_registerName("layoutIfNeeded"));
                 ((void(*)(id,SEL))objc_msgSend)(view,force);
@@ -192,7 +199,7 @@ static void configureWindows(void) {
                 [window standardWindowButton:NSWindowMiniaturizeButton].hidden,
                 [window standardWindowButton:NSWindowZoomButton].hidden]);
         }
-        if (chromeChanged) scheduleDrawableRefresh(NO);
+        if (chromeChanged || legacy164Refresh) scheduleDrawableRefresh(NO);
         // Resize increments and aspect ratios are mutually exclusive in AppKit.
         // Clear both frame/content ratio constraints without replacing the delegate.
         // Preserve the scene delegate and all functional window style flags.
@@ -217,6 +224,8 @@ static void configureWindows(void) {
     }
 }
 __attribute__((constructor)) static void loadFrameAdapter(void) {
+    const char *policy=getenv("FNMAC_WINDOW_REFRESH_POLICY");
+    legacy164Refresh=policy && !strcmp(policy,"1.6.4");
     @autoreleasepool { NSProcessInfo.processInfo.processName = @"Fortnite"; }
     dispatch_async(dispatch_get_main_queue(), ^{
         installOrientationAdapter();

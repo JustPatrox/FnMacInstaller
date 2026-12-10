@@ -13,6 +13,8 @@ if [ -d "$APP/Contents/Resources/Play Fortnite.app" ]; then rm -rf "$APP/Content
 cp Resources/Installer-Info.plist "$APP/Contents/Info.plist"
 cp /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericDocumentIcon.icns "$APP/Contents/Resources/IPAArchive.icns"
 cp Resources/Fortnite-Info.plist "$GAME/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources/ThirdPartyNotices"
+cp THIRD_PARTY_NOTICES/FnMacAssistant.txt "$APP/Contents/Resources/ThirdPartyNotices/"
 cp Assets/fnmaclogo.png "$APP/Contents/Resources/fnmaclogo.png"
 cp Assets/UpdatePublicKey.bin "$APP/Contents/Resources/UpdatePublicKey.bin"
 cp Assets/UpdatePublicKey.bin "$GAME/Contents/Resources/UpdatePublicKey.bin"
@@ -38,7 +40,7 @@ xcrun clang -isysroot "$SDK" -dynamiclib -arch arm64 -mmacosx-version-min=13.1 -
 for LIB in "$GAME/Contents/Resources/"*.dylib; do /usr/bin/codesign --force --sign - --timestamp=none "$LIB"; done
 /usr/bin/codesign --force --sign - --timestamp=none "$GAME"
 cp Sources/Installer.swift "$WORK/main.swift"
-xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift Sources/SupportedBuilds.swift Sources/AdapterLoader.swift Sources/InstallTransaction.swift Sources/Options.swift "$WORK/main.swift" -o "$APP/Contents/MacOS/FnMacInstaller"
+xcrun swiftc -O -sdk "$SDK" -target arm64-apple-macos13.1 -module-cache-path "$WORK/module-cache" Sources/ReleaseUpdater.swift Sources/SupportedBuilds.swift Sources/IPADownload.swift Sources/InstallerChrome.swift Sources/InstallerUpdatePreferences.swift Sources/InstallerUpdatesUI.swift Sources/InstallerProfilesUI.swift Sources/CompatibilityRuntime.swift Sources/InstallerPages.swift Sources/AdapterLoader.swift Sources/InstallTransaction.swift Sources/Options.swift "$WORK/main.swift" -o "$APP/Contents/MacOS/FnMacInstaller"
 # Strip only Finder metadata/resource forks disallowed by codesign from this build copy.
 # Preserve quarantine and all original source files/attributes.
 /usr/bin/xattr -rd com.apple.FinderInfo "$APP" 2>/dev/null || true

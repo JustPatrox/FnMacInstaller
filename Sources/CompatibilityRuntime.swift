@@ -1,0 +1,69 @@
+import AppKit
+import Foundation
+
+// One coherent, locally bundled runtime. Profile changes only affect next-launch
+// feature flags; installing support once never reparses the IPA or edits its game.
+enum CompatibilityRuntime {
+    static let schemaKey = "FnMacCompatibilityProfilesSchema"
+    static let currentSchema = 2
+    static let componentPaths = ["Contents/MacOS/Fortnite",
+        "Contents/Resources/FnMacMemoryCompat.dylib",
+        "Contents/Resources/FnMacFrameCompat.dylib",
+        "Contents/Resources/FnMacAudioCompat.dylib"]
+    static func supportsProfiles(_ app: URL) -> Bool {
+        guard let info = try? ReleaseUpdater.plist(app.appendingPathComponent("Contents/Info.plist")) else { return false }
+        return info[schemaKey] as? Int == currentSchema
+    }
+    static func enable(in target: URL, from template: URL, fault: (() throws -> Void)? = nil) throws {
+        let fm = FileManager.default
+        guard let identity = try InstallTransaction.existing(at: target) else {
+            throw InstallTransactionError("Choose the Fortnite.app installed by FnMacInstaller.")
+        }
+        try InstallTransaction.ensureClosed(target)
+        guard supportsProfiles(template) else { throw InstallTransactionError("This installer has no compatible profile runtime.") }
+        guard ReleaseUpdater.build(target) <= ReleaseUpdater.build(template) else {
+            throw InstallTransactionError("This game has newer compatibility components. Update FnMacInstaller first.")
+        }
+        guard try ReleaseUpdater.key(target) == ReleaseUpdater.key(template) else {
+            throw InstallTransactionError("The installed game and this installer use different update keys.")
+        }
+        let game = target.appendingPathComponent("Contents/Resources/Fortnite.app")
+        let info = try ReleaseUpdater.plist(game.appendingPathComponent("Info.plist"))
+        guard info["CFBundleIdentifier"] as? String == "com.epicgames.FortniteGame",
+              info["CFBundleShortVersionString"] as? String == "44.00",
+              let executable = info["CFBundleExecutable"] as? String,
+              !executable.isEmpty, ![".", ".."].contains(executable), !executable.contains("/"),
+              AdapterLoader.isLinked(game.appendingPathComponent(executable)) else {
+            throw InstallTransactionError("Profiles need a supported Fortnite 44.00 installation with linked compatibility components.")
+        }
+        for app in [target, template] {
+            try ReleaseUpdater.command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+        }
+        let stage = target.deletingLastPathComponent().appendingPathComponent(".FnMacProfiles-" + UUID().uuidString + ".noindex")
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: stage) }
+        let candidate = stage.appendingPathComponent("Fortnite.app")
+        try ReleaseUpdater.command("/bin/cp", ["-cR", target.path, candidate.path])
+        for path in componentPaths {
+            let source = template.appendingPathComponent(path)
+            let properties = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard properties.isRegularFile == true, properties.isSymbolicLink != true else {
+                throw InstallTransactionError("A bundled compatibility component is missing or invalid.")
+            }
+            try Data(contentsOf: source).write(to: candidate.appendingPathComponent(path), options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: candidate.appendingPathComponent(path).path)
+        }
+        let url = candidate.appendingPathComponent("Contents/Info.plist")
+        var outer = try ReleaseUpdater.plist(url)
+        let shipped = try ReleaseUpdater.plist(template.appendingPathComponent("Contents/Info.plist"))
+        outer[schemaKey] = currentSchema
+        for key in ["CFBundleVersion", "CFBundleShortVersionString"] { outer[key] = shipped[key] }
+        try PropertyListSerialization.data(fromPropertyList: outer, format: .xml, options: 0).write(to: url, options: .atomic)
+        try ReleaseUpdater.command("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", candidate.path])
+        let verify: (URL) throws -> Void = {
+            try ReleaseUpdater.command("/usr/bin/codesign", ["--verify", "--deep", "--strict", $0.path])
+        }
+        try verify(candidate)
+        try InstallTransaction.commit(candidate, to: target, approved: identity, verify: verify, fault: fault)
+    }
+}

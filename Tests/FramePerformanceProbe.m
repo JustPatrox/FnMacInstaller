@@ -64,7 +64,9 @@ int main(void){@autoreleasepool{
  FIOSView *v=FIOSView.new;v.frameBounds=CGRectMake(0,0,1000,700);v.layer=PerfLayer.new;v.layer.contentsScale=1;v.layer.drawableSize=CGSizeMake(1000,700);
  refresh(v);for(int i=0;i<10;i++)refresh(v);
  printf("STABLE_GEOMETRY_REBUILDS=%lu\n",(unsigned long)v.rebuilds);
- check(v.rebuilds==1,"UNCHANGED_GEOMETRY_NO_REBUILD");
+ printf("REFRESH_POLICY=%s\n",legacy164Refresh?"1.6.4":"current");
+ if(legacy164Refresh)check(v.rebuilds==11,"LEGACY_164_UNCONDITIONAL_REFRESH");
+ else check(v.rebuilds==1,"UNCHANGED_GEOMETRY_NO_REBUILD");
  NSUInteger before=v.rebuilds;v.frameBounds=CGRectMake(0,0,720,900);refresh(v);check(v.rebuilds==before+1,"REAL_RESIZE_STILL_REBUILDS");
  before=v.rebuilds;v.layer.contentsScale=2;refresh(v);check(v.rebuilds==before+1,"SCALE_CHANGE_STILL_REBUILDS");
  before=v.rebuilds;v.layer=PerfLayer.new;v.layer.contentsScale=2;v.layer.drawableSize=CGSizeMake(1440,1800);refresh(v);check(v.rebuilds==before+1,"LAYER_REPLACEMENT_STILL_REBUILDS");

@@ -1,9 +1,11 @@
+FnMacInstaller 2.0.0 (37): Install Fortnite, Use your IPA and Settings are separate sidebar pages. The downloader reads the live FnMacAssistant catalog and removes only its own temporary IPA after installation/cancellation/failure. Source IPAs selected by the user are preserved. Regular fixed and Tweaked fixed have been added to the exact executable allowlist. See README.md for details.
+
 FnMacInstaller
 
 1. Drag FnMacInstaller.app to Applications.
 2. Eject this disk image and open FnMacInstaller from Applications.
-3. Drop a tested Fortnite 44.00 KBM IPA (original or corrected) onto the window.
-4. The default output is /Applications/Fortnite.app. Choose Output… can change it.
+3. Use Install Fortnite to download and install a catalog IPA, or Use your IPA to choose/drop an existing tested file.
+4. The default output is /Applications/Fortnite.app. Change… can choose another destination.
 5. If Fortnite.app already exists, quit it and choose Replace (or Cancel).
 6. Choose Open, Open Folder or Done when installation finishes.
 
@@ -73,3 +75,7 @@ The window adapter skips redundant drawable rebuilds and moves bounded resize-lo
 
 Performance settings (1.6.8)
 Recommended frame pacing is on by default: VSync is enabled at startup and lobby rendering is capped at 60 FPS (lower existing lobby limits are preserved). The match FPS setting and graphics quality are not changed. VSync may limit presentation to the display refresh rate. Disable the option to stop enforcing these settings, then adjust them in Fortnite if desired. The original INI is backed up locally as .fnmac-pacing-v1.original. This addresses measured uneven presentation and excess frontend rendering; shader compilation, downloads and hardware limits can still cause stalls.
+
+Compatibility profiles: Settings > Compatibility Profile > Apply Profile. Recommended adds the latest compatibility improvements and configurable frame pacing; Classic (1.6.0-style) adds the core Mac compatibility feature set; 1.6.4 (Temporary) adds the 1.6.4-style window refresh method for temporary testing; Continue Run (1.6.5-style) adds the Continue Run / Infinites transition fix. These are current-runtime feature sets, not exact historical versions. Session/audio/input/RPC remain current. Existing VSync settings are not reverted. The profile is shared across supported installations and persists through updates; restarting Fortnite applies it. Older installations need a one-time component-only update while the game is closed; no IPA reinstall or map download is needed.
+
+The temporary 1.6.4 profile uses its unconditional window/drawable refresh policy and pre-Continue-Run feature set, with current session/RPC components and bounded background diagnostics. Schema 2 enables a component-only update from earlier profile runtimes.

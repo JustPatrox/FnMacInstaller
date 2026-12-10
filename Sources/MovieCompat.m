@@ -69,7 +69,10 @@ static int movieIndex(const char *path) {
  return -1;
 }
 static atomic_bool movieDiagnostics;
+static atomic_bool movieFallbackDisabled;
 __attribute__((constructor)) static void configureMovieDiagnostics(void) {
+ const char *profile=getenv("FNMAC_CONTINUE_RUN");
+ atomic_store(&movieFallbackDisabled,profile && !strcmp(profile,"0"));
  const char *flag=getenv("FNMAC_MOVIE_DIAGNOSTICS");
  atomic_store(&movieDiagnostics,flag && !strcmp(flag,"1"));
 }
@@ -119,6 +122,7 @@ static int movieOpen(const char *path,int flags,...) {
  mode_t mode=0;
  if(flags&O_CREAT){va_list ap;va_start(ap,flags);mode=(mode_t)va_arg(ap,int);va_end(ap);}
  int fd=originalOpen(path,flags,mode),saved=errno;
+ if(atomic_load_explicit(&movieFallbackDisabled,memory_order_relaxed))return fd;
  if(saved!=EFAULT && atomic_load_explicit(&movieDiagnostics,memory_order_relaxed))traceOriginal(path,"open-original",fd>=0,saved);
  if(fd>=0 || saved!=ENOENT || !readFlags(flags))return fd;
  if(movieNameIndex(path)<0){errno=saved;return fd;}
@@ -134,6 +138,7 @@ static int readMode(const char *mode) {
 }
 static FILE *movieFopen(const char *path,const char *mode) {
  FILE *f=originalFopen(path,mode);int saved=errno;
+ if(atomic_load_explicit(&movieFallbackDisabled,memory_order_relaxed))return f;
  if(saved!=EFAULT && atomic_load_explicit(&movieDiagnostics,memory_order_relaxed))traceOriginal(path,"fopen-original",f!=NULL,saved);
  if(f || saved!=ENOENT || !readMode(mode))return f;
  if(movieNameIndex(path)<0){errno=saved;return f;}

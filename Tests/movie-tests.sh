@@ -23,7 +23,16 @@ set +e
 set -e
 [ "$B" = 1 ]
 grep -q 'ABSOLUTE_ENGINE_MOVIE_READ=FAIL' "$W/baseline.log"
-env CFFIXED_USER_HOME="$W/Home" DYLD_INSERT_LIBRARIES="$LIB" "$APP/Probe"
+# Classic must restore original missing-movie behavior, while preserving normal I/O.
+set +e
+env CFFIXED_USER_HOME="$W/Home" FNMAC_CONTINUE_RUN=0 DYLD_INSERT_LIBRARIES="$LIB" "$APP/Probe" > "$W/classic.log" 2>&1; C=$?
+set -e
+[ "$C" = 1 ]
+grep -q 'OPEN_MOVIE_READ=FAIL' "$W/classic.log"
+grep -q 'ABSOLUTE_ENGINE_MOVIE_READ=FAIL' "$W/classic.log"
+grep -q 'EXISTING_FILE_UNCHANGED=PASS' "$W/classic.log"
+printf 'CLASSIC_PROFILE_MOVIE_FALLBACK_DISABLED=PASS\n'
+env CFFIXED_USER_HOME="$W/Home" FNMAC_CONTINUE_RUN=1 DYLD_INSERT_LIBRARIES="$LIB" "$APP/Probe"
 env CFFIXED_USER_HOME="$W/Home" FNMAC_TEST_EXPECT_REBINDING=1 DYLD_INSERT_LIBRARIES="$W/RebindingFixture.dylib:$LIB" "$APP/Probe"
 env CFFIXED_USER_HOME="$W/Home" FNMAC_MOVIE_DIAGNOSTICS=1 DYLD_INSERT_LIBRARIES="$LIB" "$APP/Probe"
 printf 'MOVIE_PATH_AND_REBINDING_TESTS=PASS\n'

@@ -1,5 +1,41 @@
 import AppKit
 
+// Curated feature sets implemented by the same current runtime. Historical
+// references describe behavior, not byte-for-byte historical releases.
+enum FnMacCompatibilityProfile: String, CaseIterable {
+    case recommended, classic, legacy164 = "legacy-1.6.4", continueRun = "continue-run"
+    static let key = "CompatibilityProfile"
+    var title: String {
+        switch self {
+        case .recommended: return "Recommended (current)"
+        case .classic: return "Classic (1.6.0-style)"
+        case .legacy164: return "1.6.4 (Temporary)"
+        case .continueRun: return "Continue Run (1.6.5-style)"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .recommended: return "Adds the latest compatibility improvements and configurable frame pacing."
+        case .classic: return "Adds the core Mac compatibility feature set."
+        case .legacy164: return "Adds the 1.6.4-style window refresh method for temporary compatibility testing."
+        case .continueRun: return "Adds the Continue Run / Infinites transition fix."
+        }
+    }
+    var movieFallback: Bool { self == .recommended || self == .continueRun }
+    static func selected(in store: UserDefaults) -> Self {
+        Self(rawValue: store.string(forKey: key) ?? "") ?? .recommended
+    }
+    static func select(_ profile: Self, in store: UserDefaults) {
+        store.set(profile.rawValue, forKey: key); store.synchronize()
+    }
+    func environment(framePacing: Bool) -> [String: String] {
+        ["FNMAC_COMPATIBILITY_PROFILE": rawValue,
+         "FNMAC_CONTINUE_RUN": movieFallback ? "1" : "0",
+         "FNMAC_WINDOW_REFRESH_POLICY": self == .legacy164 ? "1.6.4" : "current",
+         "FNMAC_FRAME_PACING": self == .recommended && framePacing ? "1" : "0"]
+    }
+}
+
 enum FnMacOptions {
     static let domain = "local.fnmacinstaller.options"
     static let titleBarKey = "ShowFortniteTitleBar"
@@ -36,7 +72,7 @@ enum FnMacOptions {
         detail: "Show your current game mode and lobby or match status in Discord while Fortnite is running.", defaultValue: true),
         Definition(key: framePacingKey, section: "Performance",
         title: "Use recommended frame pacing (VSync)",
-        detail: "Apply VSync at startup and cap lobby rendering at 60 FPS. Graphics and your match FPS setting stay unchanged; VSync can limit presentation to your display refresh rate. Off stops applying these settings.", defaultValue: true)]
+        detail: "In the Recommended profile, apply VSync at startup and cap lobby rendering at 60 FPS. Graphics and your match FPS setting stay unchanged; VSync can limit presentation to your display refresh rate. Off stops applying these settings.", defaultValue: true)]
     static func prepareDefaults(in store:UserDefaults, legacy:UserDefaults?) {
         var changed=false
         for definition in definitions where store.object(forKey:definition.key) as? Bool == nil {
@@ -55,6 +91,7 @@ enum FnMacOptions {
     }
     static func reset(in store:UserDefaults, legacy:UserDefaults?) {
         for definition in definitions {set(definition.defaultValue,key:definition.key,in:store,legacy:legacy)}
+        FnMacCompatibilityProfile.select(.recommended, in: store)
     }
     static func value(_ definition: Definition, in store: UserDefaults = defaults) -> Bool {
         store.object(forKey: definition.key) as? Bool ?? definition.defaultValue
@@ -67,8 +104,10 @@ enum FnMacOptions {
         launchEnvironment(in: defaults)
     }
     static func launchEnvironment(in store:UserDefaults) -> [String:String] {
-        ["FNMAC_SHOW_TITLEBAR": value(definitions.first{$0.key == titleBarKey}!,in:store) ? "1" : "0",
-         "FNMAC_FRAME_PACING": value(definitions.first{$0.key == framePacingKey}!,in:store) ? "1" : "0"]
+        var environment = FnMacCompatibilityProfile.selected(in: store).environment(
+            framePacing: value(definitions.first{$0.key == framePacingKey}!, in: store))
+        environment["FNMAC_SHOW_TITLEBAR"] = value(definitions.first{$0.key == titleBarKey}!, in: store) ? "1" : "0"
+        return environment
     }
     static func gameArguments(showTitleBar: Bool) -> [String] {
         // Keep KBM rendering to the top edge in both states. FrameCompat controls
@@ -84,11 +123,13 @@ private final class OptionsDocumentView: NSView {
 
 final class OptionsWindowController: NSWindowController {
     private var controls: [String: NSButton] = [:]
+    private var resetAdditional:(()->Void)?
     private let store: UserDefaults
     private let legacyStore: UserDefaults?
-    init(store: UserDefaults = FnMacOptions.defaults, legacyStore:UserDefaults? = FnMacOptions.legacyDefaults) {
+    init(store: UserDefaults = FnMacOptions.defaults, legacyStore:UserDefaults? = FnMacOptions.legacyDefaults, embedded:Bool = false, leadingView:NSView? = nil, additionalView:NSView? = nil, onReset:(()->Void)? = nil) {
         self.store = store
         self.legacyStore=legacyStore
+        self.resetAdditional=onReset
         FnMacOptions.prepareDefaults(in:store,legacy:legacyStore)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -99,6 +140,7 @@ final class OptionsWindowController: NSWindowController {
         window.setFrameAutosaveName("FnMacInstallerOptions")
         window.center()
         let content = NSView(); window.contentView = content
+        let margin:CGFloat = embedded ? 0 : 24
         let heading = NSTextField(labelWithString: "Options")
         heading.font = .systemFont(ofSize: 23, weight: .semibold)
         let explanation = NSTextField(wrappingLabelWithString: "Changes apply the next time you open Fortnite.")
@@ -116,11 +158,15 @@ final class OptionsWindowController: NSWindowController {
         let document = OptionsDocumentView()
         document.addSubview(rows)
         scroll.documentView = document
+        if let leadingView {
+            rows.addView(leadingView, in: .top)
+            leadingView.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+        }
         var section: String?
         for definition in FnMacOptions.definitions {
             if section != definition.section {
                 let label = NSTextField(labelWithString: definition.section)
-                label.font = .systemFont(ofSize: 13, weight: .semibold)
+                label.font = .systemFont(ofSize: 13, weight: .bold)
                 rows.addView(label, in: .top); section = definition.section
             }
             let button = NSButton(checkboxWithTitle: definition.title, target: self, action: #selector(changed(_:)))
@@ -128,6 +174,7 @@ final class OptionsWindowController: NSWindowController {
             button.setAccessibilityIdentifier("options." + definition.key)
             button.state = FnMacOptions.value(definition, in: store) ? .on : .off
             button.toolTip = definition.detail
+            button.font = .systemFont(ofSize:13,weight:.bold)
             let detail = NSTextField(wrappingLabelWithString: definition.detail)
             detail.font = .systemFont(ofSize: 12); detail.textColor = .secondaryLabelColor
             let row = NSStackView(views: [button, detail]); row.orientation = .vertical; row.alignment = .leading; row.spacing = 5
@@ -137,11 +184,16 @@ final class OptionsWindowController: NSWindowController {
             detail.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true
             controls[definition.key] = button
         }
+        if let additionalView {
+            rows.addView(additionalView,in:.top)
+            additionalView.widthAnchor.constraint(equalTo:rows.widthAnchor).isActive=true
+        }
         let reset = NSButton(title: "Reset to Defaults", target: self, action: #selector(resetDefaults))
         reset.bezelStyle = .rounded
         let done = NSButton(title: "Done", target: self, action: #selector(done))
         done.bezelStyle = .rounded; done.keyEquivalent = "\r"
         for view in [heading, explanation, scroll, reset, done] { content.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false }
+        if embedded {heading.isHidden=true;explanation.isHidden=true;done.isHidden=true;done.keyEquivalent=""}
         rows.translatesAutoresizingMaskIntoConstraints = false
         document.translatesAutoresizingMaskIntoConstraints = false
         // Prefer the viewport height; grow the document only when its rows
@@ -150,9 +202,9 @@ final class OptionsWindowController: NSWindowController {
         viewportHeight.priority = .defaultLow
         NSLayoutConstraint.activate([
             viewportHeight,
-            heading.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24), heading.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            explanation.leadingAnchor.constraint(equalTo: heading.leadingAnchor), explanation.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 7), explanation.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            scroll.leadingAnchor.constraint(equalTo: heading.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: explanation.trailingAnchor), scroll.topAnchor.constraint(equalTo: explanation.bottomAnchor, constant: 25), scroll.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -22),
+            heading.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: margin), heading.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            explanation.leadingAnchor.constraint(equalTo: heading.leadingAnchor), explanation.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 7), explanation.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -margin),
+            scroll.leadingAnchor.constraint(equalTo: heading.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: explanation.trailingAnchor), embedded ? scroll.topAnchor.constraint(equalTo:content.topAnchor) : scroll.topAnchor.constraint(equalTo: explanation.bottomAnchor, constant: 25), scroll.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -22),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             document.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
             rows.leadingAnchor.constraint(equalTo: document.leadingAnchor), rows.trailingAnchor.constraint(equalTo: document.trailingAnchor),
@@ -181,6 +233,7 @@ final class OptionsWindowController: NSWindowController {
     @objc private func resetDefaults() {
         FnMacOptions.reset(in:store,legacy:legacyStore)
         for definition in FnMacOptions.definitions {controls[definition.key]?.state = definition.defaultValue ? .on : .off}
+        resetAdditional?()
     }
     @objc private func done() { close() }
 }
