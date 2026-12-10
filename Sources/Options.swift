@@ -132,12 +132,12 @@ enum FnMacOptions {
         environment["FNMAC_SHOW_TITLEBAR"] = value(definitions.first{$0.key == titleBarKey}!, in: store) ? "1" : "0"
         return environment
     }
-    static func gameArguments(showTitleBar: Bool, profile:FnMacCompatibilityProfile = .recommended) -> [String] {
-        // Legacy 1.6.1/1.6.2 reserve the native title area when visible.
-        // Overlay profiles keep KBM rendering to the top edge. FrameCompat controls
-        // only the native title/buttons, without reserving an opaque titlebar band.
-        // NSArgumentDomain is volatile; do not overwrite the game's saved preferences.
-        ["-fnmactweak.borderlessWindowEnabled", profile.legacyNativeTitleBar && showTitleBar ? "NO" : "YES"]
+    static let borderlessKey = "fnmactweak.borderlessWindowEnabled"
+    static func gameArguments(launchArguments: [String] = Array(CommandLine.arguments.dropFirst())) -> [String] {
+        guard let index = launchArguments.lastIndex(of: "-" + borderlessKey), index + 1 < launchArguments.count else { return [] }
+        let value = launchArguments[index + 1].uppercased()
+        guard ["YES", "NO", "1", "0", "TRUE", "FALSE"].contains(value) else { return [] }
+        return ["-" + borderlessKey, ["YES", "1", "TRUE"].contains(value) ? "YES" : "NO"]
     }
 }
 
