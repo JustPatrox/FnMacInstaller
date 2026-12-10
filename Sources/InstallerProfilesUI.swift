@@ -72,7 +72,7 @@ extension AppDelegate {
         }
     }
     @objc func applyProfile() {
-        guard !busy, !checkingUpdates,!launcher.assets.blocksInstallation else { return }
+        guard !busy, !checkingUpdates else { return }
         guard let template = Bundle.main.resourceURL?.appendingPathComponent("Fortnite.app") else { return }
         let profile = selectedCompatibilityProfile, target = profileApplication()
         do {

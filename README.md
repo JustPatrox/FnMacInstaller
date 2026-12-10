@@ -5,11 +5,18 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.0.7**, internal build **44**.
+Working version: **2.0.8**, internal build **45**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.0.8
+
+Version **2.0.8**, internal build **45**.
+
+- Temporarily removes Update Assets from the installer until it is ready. The tab, preview entry point and running service are excluded from the shipping app.
+- Install Fortnite, Use my IPA, Settings, compatibility profiles and signed auto-updates remain available. Existing game downloads and data are untouched.
 
 ## 2.0.7
 
