@@ -16,6 +16,7 @@ requested change starts the next patch version and internal build.
 Version **2.1.0**, internal build **47**.
 
 - Integrates AlexGRDev's `v2.0.9` source tag (`aeae0fc`), already contained in the current merge base, while preserving the local Glass Tabs interface and signed auto-update support.
+- Preserves the newer upstream direct-URL/checksum metadata helpers while keeping optional dylibs user-selected only; installing does not fetch a predefined dylib.
 - Advanced, Compatibility profile, Diagnostics and Installer updates share a native disclosure header with a full-width click area, minimum 32-point row height before UI scaling, keyboard activation and accessible state. The rule is recorded in AGENTS.md for future sections.
 - Use my IPA → **Advanced** is a collapsible section, closed by default, containing optional dylibs: select your own local ARM64 files with **Add dylibs…**, review the list and remove individual entries before pressing **Install IPA**. The IPA chooser remains visible above it; opening or closing Advanced preserves both selections. There is no predefined dylib catalog or automatic dylib download. An empty selection preserves the libraries already in the IPA; catalog installs do not inherit this selection.
 - Selected dylibs are copied into `Frameworks/FnMacOptional/`. Dependencies are appended to the executable without changing existing ordinals, then retargeted libraries and the staged bundle are locally signed and verified before committing the installation. Original local files are unchanged.
