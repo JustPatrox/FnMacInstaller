@@ -313,7 +313,7 @@ extension AppDelegate {
         transferTitle.font = .systemFont(ofSize:13,weight:.semibold);transferTitle.lineBreakMode = .byTruncatingMiddle
         transferTitle.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         transferBadge.font = .systemFont(ofSize:11,weight:.semibold);transferBadge.textColor = .secondaryLabelColor
-        progressBar.style = .bar;progressBar.isIndeterminate=false;progressBar.minValue=0;progressBar.maxValue=100
+        progressBar.isIndeterminate=false;progressBar.minValue=0;progressBar.maxValue=100
         progressBar.setAccessibilityIdentifier("installer.progress")
         transferDetail.font = .systemFont(ofSize:11);transferDetail.textColor = .secondaryLabelColor
         transferDetail.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
@@ -437,17 +437,16 @@ extension AppDelegate {
         setBusyControls(true);pauseButton.isHidden=false;cancelButton.isHidden=false
         pauseButton.isEnabled=true;cancelButton.isEnabled=true;pauseButton.title="Pause"
         transferTitle.stringValue=entry.displayName;transferBadge.stringValue="Downloading"
-        progressBar.isIndeterminate=true;progressBar.startAnimation(nil);transferDetail.stringValue="Connecting…"
+        progressBar.reset();transferDetail.stringValue="Connecting…"
         status.stringValue="Downloading to a private temporary folder…"
         download=IPATransfer(maximum:5*1024*1024*1024,progress:{[weak self] bytes,total in
             guard let self,!self.cancelled else{return}
-            self.progressBar.isIndeterminate=total <= 0
+            self.progressBar.setDownloadProgress(received:bytes,total:total)
             let formatter=ByteCountFormatter();formatter.countStyle = .file
             let amount=formatter.string(fromByteCount:bytes)
             let rate=formatter.string(fromByteCount:Int64(Double(bytes)/max(1,Date().timeIntervalSince(self.transferStarted))))
             if total > 0 {
-                let percent=100*Double(bytes)/Double(total)
-                self.progressBar.stopAnimation(nil);self.progressBar.doubleValue=percent
+                let percent=self.progressBar.boundedValue
                 self.transferDetail.stringValue=amount+" / "+formatter.string(fromByteCount:total)+String(format:" • %.1f%% • ",percent)+rate+"/s"
             } else {self.transferDetail.stringValue=amount+" downloaded • "+rate+"/s"}
         },completion:{[weak self] result in
@@ -469,7 +468,7 @@ extension AppDelegate {
         download?.start(entry.downloadURL)
     }
     @objc func toggleDownloadPause() {
-        guard isDownloading,!cancelled else{return};paused.toggle();download?.setPaused(paused)
+        guard isDownloading,!cancelled else{return};paused.toggle();download?.setPaused(paused);progressBar.setPaused(paused)
         pauseButton.title=paused ? "Resume" : "Pause";transferBadge.stringValue=paused ? "Paused" : "Downloading"
         transferBadge.textColor=paused ? .systemOrange : .systemPurple
     }
@@ -480,7 +479,7 @@ extension AppDelegate {
     func setInstallationState(_ title:String) {
         setBusyControls(true);progressContainer.isHidden=false;clearButton.isHidden=true;transferBadge.textColor = .systemPurple
         if downloaded == nil {transferTitle.stringValue=title}
-        transferBadge.stringValue="Installing";progressBar.isIndeterminate=true;progressBar.startAnimation(nil)
+        transferBadge.stringValue="Installing";progressBar.setPaused(false);progressBar.isIndeterminate=true;progressBar.startAnimation(nil)
         transferDetail.stringValue="Preparing the IPA…";pauseButton.isHidden=true;cancelButton.isHidden=true
     }
     @objc func clearProgress() {guard !busy else{return};progressContainer.isHidden=true;window.contentView?.layoutSubtreeIfNeeded()}

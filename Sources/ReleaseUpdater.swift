@@ -240,7 +240,7 @@ enum ReleaseUpdater {
         let infoURL=candidate.appendingPathComponent("Contents/Info.plist");var info=try plist(infoURL)
         guard info["CFBundleIdentifier"] as? String == "local.fnmacinstaller.fortnite" else { throw fail("Wrong compatibility application identity.") }
         info["CFBundleVersion"]=String(manifest.build);info["CFBundleShortVersionString"]=manifest.version
-        if let schema = metadata["CompatibilityProfilesSchema"] as? Int, (1...2).contains(schema) { info["FnMacCompatibilityProfilesSchema"] = schema }
+        if let schema = metadata["CompatibilityProfilesSchema"] as? Int, (1...3).contains(schema) { info["FnMacCompatibilityProfilesSchema"] = schema }
         try PropertyListSerialization.data(fromPropertyList:info,format:.xml,options:0).write(to:infoURL,options:.atomic)
         try command("/usr/bin/codesign",["--force","--sign","-","--timestamp=none",candidate.path])
         try command("/usr/bin/codesign",["--verify","--deep","--strict",candidate.path])

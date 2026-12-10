@@ -2,6 +2,14 @@
 <h1 align="center">FnMacInstaller</h1>
 <p align="center">Easy Fortnite Mac installer for FnMacAssistant without Apple ID or any other programs</p>
 
+## 2.0.1
+
+- The download bar now fills proportionally to received/total bytes and matches the percentage label. Pause/resume preserve its fill. Connections, unknown-size transfers and installation stages use a separate activity spinner rather than a bouncing bar or an invented percentage.
+- Added **1.6.1 (Temporary)**, **1.6.2 (Temporary)** and **1.6.3 (Temporary)** window-method profiles. There are seven profile choices in total. Version-tag comparisons confirm that 1.6.1/1.6.2 share window code, as do 1.6.3/1.6.4; the selector states this explicitly. These are not full historical runtime downgrades. Current session/audio/input/RPC components remain common.
+- Profile schema 3 enables the native-title-area choices through a component-only update while Fortnite is closed. Original game downloads and the session vault are preserved.
+
+Public version: **2.0.1**, internal build **38**. Signed stable auto-update uses the existing pinned key.
+
 ## 2.0.0
 
 This release introduces the redesigned **Install Fortnite / Use your IPA / Settings** interface, direct catalog downloads with progress and pause/cancel controls, support for the tested Regular/Tweaked/KBM variants, and compatibility profiles including **1.6.4 (Temporary)**. Updates use the existing pinned signing key. The public version is **2.0.0**, internal build **37**.
@@ -151,7 +159,7 @@ Requires Xcode command-line tools on macOS:
 Keep the existing signing private key backed up outside the repository. Losing it prevents already-installed clients from trusting a replacement update channel automatically.
 
 ```sh
-python3 Tools/SetVersion.py 2.0.1 38  # example: next version and monotonically increasing build
+python3 Tools/SetVersion.py 2.0.2 39  # example: next version and monotonically increasing build
 # Edit the source, then commit the version/source changes.
 ./Tools/Publish.sh /absolute/path/to/update-private.key
 ```
@@ -217,9 +225,14 @@ Settings → **Compatibility Profile** switches the next-launch feature set with
 
 - **Recommended (current)**: adds the latest compatibility improvements and configurable frame pacing.
 - **Classic (1.6.0-style)**: adds the core Mac compatibility feature set.
+- **1.6.1 (Temporary)**: adds the 1.6.1-style window refresh and native title-bar method.
+- **1.6.2 (Temporary)**: adds the 1.6.2-style window refresh and native title-bar method.
+- **1.6.3 (Temporary)**: adds the 1.6.3-style window refresh and transparent title-bar overlay.
 - **1.6.4 (Temporary)**: adds the 1.6.4-style window refresh method for temporary compatibility testing.
 - **Continue Run (1.6.5-style)**: adds the Continue Run / Infinites transition fix.
 
-These are curated feature sets in one current runtime, **not exact historical binaries** or a guaranteed performance fix. Session storage, audio, input and RPC implementations remain current in every profile. The temporary 1.6.4 profile selects its unconditional window/drawable refresh policy; current bounded background diagnostics are retained. It uses the pre-Continue-Run feature set and leaves saved VSync settings unchanged. Profile schema 2 triggers a component-only update for older runtimes before this new policy can be selected. The shared preference survives installer/game-component updates. Select a profile and press **Apply Profile**; an already running game is unaffected until its next launch. Reset to Defaults selects Recommended again.
+These are curated feature sets in one current runtime, **not exact historical binaries** or a guaranteed performance fix. Session storage, audio, input and RPC implementations remain current in every profile. The temporary 1.6.1–1.6.4 profiles select their shared unconditional window/drawable refresh policy; current bounded background diagnostics are retained. It uses the pre-Continue-Run feature set and leaves saved VSync settings unchanged. Profile schema 3 triggers a component-only update for older runtimes before this new policy can be selected. The shared preference survives installer/game-component updates. Select a profile and press **Apply Profile**; an already running game is unaffected until its next launch. Reset to Defaults selects Recommended again.
 
 For an existing installation without profile support, select its outer Fortnite.app and quit the game before Apply Profile. The installer performs a one-time, verified, transactional replacement of only the bundled bootstrap and three compatibility adapters. It keeps the embedded game executable, downloaded data and session vault untouched, rejects a newer runtime/different update key, and rolls back on failure. Later switches only save a preference and do not re-sign the application. No historical release downloads or extra IPAs are needed.
+
+The version tags have identical frame/title-bar code for 1.6.1/1.6.2 and for 1.6.3/1.6.4. Those profile pairs therefore share window behavior; current session/RPC components stay in use. They are window-method comparisons, not exact historical full-runtime or old-vault tests.

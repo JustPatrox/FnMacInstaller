@@ -21,7 +21,7 @@ extension AppDelegate {
         profileTarget.font = .systemFont(ofSize: 12); profileTarget.lineBreakMode = .byTruncatingMiddle
         let locate = NSButton(title: "Choose Fortnite…", target: self, action: #selector(chooseProfileTarget))
         locate.bezelStyle = .rounded; profileLocateButton = locate
-        let shared = label("Current components, different feature sets — not old binaries. Session, audio, input and RPC fixes stay current. Shared across profile-enabled installations.", size: 11)
+        let shared = label("Version-inspired window methods with current session, audio, input and RPC components. 1.6.1/1.6.2 share window behavior, as do 1.6.3/1.6.4. The choice is shared across supported installations.", size: 11)
         shared.textColor = .secondaryLabelColor
         let view = card(vertical([title, explanation, row([profileSelector, profileApplyButton, NSView()]), profileDetail,
                                   row([profileTarget, locate]), profileStatus, shared], spacing: 10))

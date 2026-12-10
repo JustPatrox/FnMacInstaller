@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix='FnMacRelease-') as tmp:
   if name!='UpdatePublicKey.bin':
    (root/name).chmod(0o755)
    run('/usr/bin/codesign','--force','--sign','-','--timestamp=none',root/name)
- (root/'Metadata.plist').write_bytes(plistlib.dumps({'Build':build,'Version':v,'GameVersion':'44.00','CompatibilityProfilesSchema':2}))
+ (root/'Metadata.plist').write_bytes(plistlib.dumps({'Build':build,'Version':v,'GameVersion':'44.00','CompatibilityProfilesSchema':3}))
  compat=out/f'FnMacCompatibility-{v}.zip';run('/usr/bin/ditto','-c','-k','--keepParent',root,compat)
  def payload(file):return {'name':file.name,'size':file.stat().st_size,'sha256':hashlib.sha256(file.read_bytes()).hexdigest()}
  manifest={'schema':1,'repository':'JustPatrox/FnMacInstaller','version':v,'build':build,'installer':payload(installer),'compatibility':payload(compat)}

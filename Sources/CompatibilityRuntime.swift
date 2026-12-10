@@ -5,7 +5,7 @@ import Foundation
 // feature flags; installing support once never reparses the IPA or edits its game.
 enum CompatibilityRuntime {
     static let schemaKey = "FnMacCompatibilityProfilesSchema"
-    static let currentSchema = 2
+    static let currentSchema = 3
     static let componentPaths = ["Contents/MacOS/Fortnite",
         "Contents/Resources/FnMacMemoryCompat.dylib",
         "Contents/Resources/FnMacFrameCompat.dylib",

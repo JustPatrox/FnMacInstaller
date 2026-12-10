@@ -3,12 +3,15 @@ import AppKit
 // Curated feature sets implemented by the same current runtime. Historical
 // references describe behavior, not byte-for-byte historical releases.
 enum FnMacCompatibilityProfile: String, CaseIterable {
-    case recommended, classic, legacy164 = "legacy-1.6.4", continueRun = "continue-run"
+    case recommended, classic, legacy161 = "legacy-1.6.1", legacy162 = "legacy-1.6.2", legacy163 = "legacy-1.6.3", legacy164 = "legacy-1.6.4", continueRun = "continue-run"
     static let key = "CompatibilityProfile"
     var title: String {
         switch self {
         case .recommended: return "Recommended (current)"
         case .classic: return "Classic (1.6.0-style)"
+        case .legacy161: return "1.6.1 (Temporary)"
+        case .legacy162: return "1.6.2 (Temporary)"
+        case .legacy163: return "1.6.3 (Temporary)"
         case .legacy164: return "1.6.4 (Temporary)"
         case .continueRun: return "Continue Run (1.6.5-style)"
         }
@@ -17,10 +20,23 @@ enum FnMacCompatibilityProfile: String, CaseIterable {
         switch self {
         case .recommended: return "Adds the latest compatibility improvements and configurable frame pacing."
         case .classic: return "Adds the core Mac compatibility feature set."
+        case .legacy161: return "Adds the 1.6.1-style window refresh and native title-bar method for temporary testing."
+        case .legacy162: return "Adds the 1.6.2-style window refresh and native title-bar method for temporary testing."
+        case .legacy163: return "Adds the 1.6.3-style window refresh and transparent title-bar overlay for temporary testing."
         case .legacy164: return "Adds the 1.6.4-style window refresh method for temporary compatibility testing."
         case .continueRun: return "Adds the Continue Run / Infinites transition fix."
         }
     }
+    var historicalWindowVersion: String? {
+        switch self {
+        case .legacy161: return "1.6.1"
+        case .legacy162: return "1.6.2"
+        case .legacy163: return "1.6.3"
+        case .legacy164: return "1.6.4"
+        default: return nil
+        }
+    }
+    var legacyNativeTitleBar: Bool { self == .legacy161 || self == .legacy162 }
     var movieFallback: Bool { self == .recommended || self == .continueRun }
     static func selected(in store: UserDefaults) -> Self {
         Self(rawValue: store.string(forKey: key) ?? "") ?? .recommended
@@ -31,7 +47,8 @@ enum FnMacCompatibilityProfile: String, CaseIterable {
     func environment(framePacing: Bool) -> [String: String] {
         ["FNMAC_COMPATIBILITY_PROFILE": rawValue,
          "FNMAC_CONTINUE_RUN": movieFallback ? "1" : "0",
-         "FNMAC_WINDOW_REFRESH_POLICY": self == .legacy164 ? "1.6.4" : "current",
+         "FNMAC_WINDOW_REFRESH_POLICY": historicalWindowVersion ?? "current",
+         "FNMAC_TITLEBAR_POLICY": legacyNativeTitleBar ? "legacy-native" : "overlay",
          "FNMAC_FRAME_PACING": self == .recommended && framePacing ? "1" : "0"]
     }
 }
@@ -66,7 +83,7 @@ enum FnMacOptions {
     // Additional settings belong here; the window builds its sections/rows from this list.
     static let definitions = [Definition(key: titleBarKey, section: "Fortnite Window",
         title: "Show macOS title bar and window buttons",
-        detail: "Overlay the title and red, yellow and green buttons on the game. No background strip or blur. Off hides them.", defaultValue: true),
+        detail: "Control the title and red, yellow and green buttons. Modern profiles overlay them; temporary 1.6.1/1.6.2 use their original reserved title area. Off hides them.", defaultValue: true),
         Definition(key: discordRPCKey, section: "Discord",
         title: "Enable Discord Rich Presence",
         detail: "Show your current game mode and lobby or match status in Discord while Fortnite is running.", defaultValue: true),
@@ -109,11 +126,12 @@ enum FnMacOptions {
         environment["FNMAC_SHOW_TITLEBAR"] = value(definitions.first{$0.key == titleBarKey}!, in: store) ? "1" : "0"
         return environment
     }
-    static func gameArguments(showTitleBar: Bool) -> [String] {
-        // Keep KBM rendering to the top edge in both states. FrameCompat controls
+    static func gameArguments(showTitleBar: Bool, profile:FnMacCompatibilityProfile = .recommended) -> [String] {
+        // Legacy 1.6.1/1.6.2 reserve the native title area when visible.
+        // Overlay profiles keep KBM rendering to the top edge. FrameCompat controls
         // only the native title/buttons, without reserving an opaque titlebar band.
         // NSArgumentDomain is volatile; do not overwrite the game's saved preferences.
-        ["-fnmactweak.borderlessWindowEnabled", "YES"]
+        ["-fnmactweak.borderlessWindowEnabled", profile.legacyNativeTitleBar && showTitleBar ? "NO" : "YES"]
     }
 }
 

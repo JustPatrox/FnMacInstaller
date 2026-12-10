@@ -1,5 +1,17 @@
 #import "TitleBarCompat.h"
 #import <objc/runtime.h>
+#include <stdlib.h>
+#include <string.h>
+
+static BOOL usesLegacyNativeTitleBar(void) {
+    static BOOL native;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *policy=getenv("FNMAC_TITLEBAR_POLICY");
+        native=policy && !strcmp(policy,"legacy-native");
+    });
+    return native;
+}
 
 static char policyKey, observationContext;
 
@@ -65,14 +77,17 @@ static char policyKey, observationContext;
     self.applying = YES;
     BOOL changed = NO;
     @try {
-    // Both states keep game content under the native title area. The option
-    // changes the title/buttons, never adds an opaque strip or a blur view.
+    // Overlay profiles keep content under the title area. The temporary
+    // 1.6.1/1.6.2 presets select the older native reserved-title-area method.
     NSWindowStyleMask mask = visible ? window.styleMask | NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView
                                     : window.styleMask | NSWindowStyleMaskFullSizeContentView;
+    // 1.6.1/1.6.2 used the native reserved title area. Later profiles overlay it.
+    BOOL legacyNative=usesLegacyNativeTitleBar() && visible;
+    if (legacyNative) mask &= ~NSWindowStyleMaskFullSizeContentView;
     if (window.styleMask != mask) { window.styleMask = mask; changed = YES; }
     NSWindowTitleVisibility visibility = visible ? NSWindowTitleVisible : NSWindowTitleHidden;
     if (window.titleVisibility != visibility) { window.titleVisibility = visibility; changed = YES; }
-    if (!window.titlebarAppearsTransparent) { window.titlebarAppearsTransparent = YES; changed = YES; }
+    if (window.titlebarAppearsTransparent != !legacyNative) { window.titlebarAppearsTransparent = !legacyNative; changed = YES; }
     NSMutableArray<NSView *> *current = NSMutableArray.new;
     for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
         NSButton *button = [window standardWindowButton:kind.unsignedIntegerValue];

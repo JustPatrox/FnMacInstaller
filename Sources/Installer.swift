@@ -375,7 +375,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.0.0 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.0.1 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -549,7 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     let transferTitle = NSTextField(labelWithString:"Ready to install")
     let transferBadge = InstallerStatusPill(labelWithString:"Ready")
     let transferDetail = NSTextField(labelWithString:"Select an IPA to get started.")
-    let progressBar = NSProgressIndicator()
+    let progressBar = InstallerProgressBar(frame: .zero)
     let pauseButton = NSButton(title:"Pause",target:nil,action:nil)
     let cancelButton = NSButton(title:"Cancel",target:nil,action:nil)
     let clearButton = NSButton(title:"Clear",target:nil,action:nil)

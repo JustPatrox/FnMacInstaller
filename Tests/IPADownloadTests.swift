@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 func check(_ value:Bool,_ name:String) {if !value {print(name+"=FAIL");exit(1)};print(name+"=PASS")}
+var observedProgress:[(Int64,Int64)]=[]
 let payload=Data([0x50,0x4b,3,4,1,2,3,4])
 final class MockProtocol:URLProtocol {
     static var mode="ok"
@@ -18,10 +19,11 @@ final class MockProtocol:URLProtocol {
     override func stopLoading() {}
 }
 func fetch(_ mode:String,maximum:Int64=100)->Result<TemporaryIPA,Error> {
+    observedProgress=[]
     MockProtocol.mode=mode
     let config=URLSessionConfiguration.ephemeral;config.protocolClasses=[MockProtocol.self]
     var result:Result<TemporaryIPA,Error>?
-    let transfer=IPATransfer(maximum:maximum,configuration:config,progress:{_,_ in}) {result=$0}
+    let transfer=IPATransfer(maximum:maximum,configuration:config,progress:{observedProgress.append(($0,$1))}) {result=$0}
     transfer.start(URL(string:"https://example.test/archive.ipa")!)
     if mode == "hang" {
         transfer.setPaused(true)
@@ -45,6 +47,9 @@ let baseline=Set(try FileManager.default.contentsOfDirectory(atPath:FileManager.
 for mode in ["ok","unknown"] {
  let file=try fetch(mode).get()
  check(try Data(contentsOf:file.file) == payload,"STREAMED_BYTES_"+mode)
+ check(observedProgress.last?.0==Int64(payload.count),"FINAL_PROGRESS_BYTES_"+mode)
+ check(observedProgress.last?.1 == (mode == "unknown" ? -1 : Int64(payload.count)),"FINAL_PROGRESS_TOTAL_"+mode)
+ check(zip(observedProgress,observedProgress.dropFirst()).allSatisfy{$0.0.0 <= $0.1.0},"PROGRESS_MONOTONIC_"+mode)
  let permissions=try FileManager.default.attributesOfItem(atPath:file.directory.path)[.posixPermissions] as! NSNumber
  check(permissions.intValue & 0o777 == 0o700,"PRIVATE_DIRECTORY_"+mode)
  let path=file.directory.path;file.cleanup()

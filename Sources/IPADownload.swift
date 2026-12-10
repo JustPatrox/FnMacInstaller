@@ -131,6 +131,10 @@ final class IPATransfer: NSObject, URLSessionDataDelegate {
         guard received > 0, expected < 0 || received == expected, let owned else {
             finish(.failure(DownloadError("The download was empty or incomplete.")));return
         }
+        // Send the exact final byte count even if the last chunk arrived inside
+        // the UI throttle interval. The main queue observes progress before completion.
+        let current=received,total=expected
+        DispatchQueue.main.async { self.progress(current,total) }
         finish(.success(owned))
     }
     private func finish(_ result:Result<TemporaryIPA,Error>) {
