@@ -95,10 +95,10 @@ try ReleaseUpdater.command("/usr/bin/codesign",["--verify","--deep","--strict",g
 let descriptor=try ReleaseUpdater.acquireLock(gameRollback)
 rejects("CONCURRENT_UPDATE_LOCK"){let second=try ReleaseUpdater.acquireLock(gameRollback);Darwin.close(second)}
 flock(descriptor,LOCK_UN);Darwin.close(descriptor)
-func bypassRelease(_ tag:String,draft:Bool=false,prerelease:Bool=false)->GitHubRelease{GitHubRelease(tag_name:tag,draft:draft,prerelease:prerelease,assets:[])}
-let bypassCandidates=[bypassRelease("bypass-V44.9.0"),bypassRelease("bypass-V44.10.2"),bypassRelease("bypass-V44.10.20",draft:true),bypassRelease("bypass-V45.0.0",prerelease:true),bypassRelease("v2.0.9"),bypassRelease("bypass-V44.10.12"),bypassRelease("bypass-V44.10.30-rc1"),bypassRelease("bypass-V99999999999999999999.0.0"),bypassRelease("bypass-V44.2.99")]
-let newestBypass=BypassReleases.newest(bypassCandidates)
-expect(newestBypass?.release.tag_name=="bypass-V44.10.12" && newestBypass?.version=="44.10.12","BYPASS_NEWEST_BY_SEMVER")
-expect(BypassReleases.newest([bypassRelease("v2.0.9"),bypassRelease("bypass-V1.2")])==nil,"BYPASS_NO_VALID_RELEASE")
-expect(BypassReleases.repository=="AlexGRDev/FnMacInstaller","BYPASS_PUBLIC_REPOSITORY")
+let bypassBytes=Data("bypass-dylib".utf8),bypassDigest=ReleaseUpdater.hash(bypassBytes)
+expect(BypassDownload.digest(bypassDigest+"  FnMacBypass-V44.10.2.dylib\n")==bypassDigest && BypassDownload.digest(bypassDigest.uppercased())==bypassDigest,"BYPASS_DIGEST_PARSED")
+expect(BypassDownload.digest("abc")==nil && BypassDownload.digest("")==nil && BypassDownload.digest(String(repeating:"g",count:64))==nil,"BYPASS_DIGEST_INVALID_REJECTED")
+expect(BypassDownload.matches(bypassBytes,digest:bypassDigest),"BYPASS_VALID_SHA_ACCEPTED")
+expect(!BypassDownload.matches(Data("tampered".utf8),digest:bypassDigest) && !BypassDownload.matches(Data(),digest:ReleaseUpdater.hash(Data())),"BYPASS_SHA_MISMATCH_REJECTED")
+expect(BypassDownload.version=="44.10.2" && BypassDownload.dylibURL.absoluteString=="https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.10.2/FnMacBypass-V44.10.2.dylib" && BypassDownload.checksumURL.absoluteString==BypassDownload.dylibURL.absoluteString+".sha256" && ReleaseUpdater.allowed(BypassDownload.dylibURL) && ReleaseUpdater.allowed(BypassDownload.checksumURL),"BYPASS_DIRECT_HTTPS_URL")
 print("ALL_UPDATE_TESTS_PASSED")

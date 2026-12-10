@@ -31,23 +31,17 @@ struct GitHubRelease: Decodable {
     let assets: [ReleaseAsset]
     func files(where match: (ReleaseAsset) -> Bool) -> [ReleaseAsset] { assets.filter(match) }
 }
-enum BypassReleases {
-    static let repository = "AlexGRDev/FnMacInstaller"
-    static let tagPrefix = "bypass-V"
-    static func version(_ tag: String) -> [Int]? {
-        guard tag.hasPrefix(tagPrefix) else { return nil }
-        let text = String(tag.dropFirst(tagPrefix.count))
-        guard ReleaseUpdater.validVersion(text) else { return nil }
-        let parts = text.split(separator: ".").compactMap { Int($0) }
-        return parts.count == 3 ? parts : nil
+enum BypassDownload {
+    static let version = "44.10.2"
+    static let name = "FnMacBypass-V44.10.2.dylib"
+    static let dylibURL = URL(string: "https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.10.2/FnMacBypass-V44.10.2.dylib")!
+    static let checksumURL = URL(string: "https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.10.2/FnMacBypass-V44.10.2.dylib.sha256")!
+    static func digest(_ text: String) -> String? {
+        let value = (text.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? "").lowercased()
+        return value.count == 64 && value.allSatisfy({ $0.isHexDigit }) ? value : nil
     }
-    static func newest(_ releases: [GitHubRelease]) -> (release: GitHubRelease, version: String)? {
-        let candidates = releases.compactMap { release -> (GitHubRelease, [Int])? in
-            guard !release.draft, !release.prerelease, let parts = version(release.tag_name) else { return nil }
-            return (release, parts)
-        }
-        guard let best = candidates.max(by: { $0.1.lexicographicallyPrecedes($1.1) }) else { return nil }
-        return (best.0, best.1.map(String.init).joined(separator: "."))
+    static func matches(_ data: Data, digest expected: String) -> Bool {
+        !data.isEmpty && ReleaseUpdater.hash(data) == expected.lowercased()
     }
 }
 struct VerifiedUpdate {
