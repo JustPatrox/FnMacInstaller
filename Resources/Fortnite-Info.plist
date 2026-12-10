@@ -26,9 +26,22 @@
 	<string>42</string>
 	<key>FnMacCompatibilityProfilesSchema</key>
 	<integer>3</integer>
+	<key>GCSupportedGameControllers</key>
+	<array>
+		<dict>
+			<key>ProfileName</key>
+			<string>ExtendedGamepad</string>
+		</dict>
+	</array>
+	<key>GCSupportsControllerUserInteraction</key>
+	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.action-games</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.1</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Fortnite uses the local network to discover nearby players for multiplayer.</string>
 </dict>
 </plist>
