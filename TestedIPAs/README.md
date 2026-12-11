@@ -8,6 +8,8 @@ Revision 1 contains the seven previously validated identities plus the updated *
 
 “Tested” here means verified installer preparation, not a guarantee of gameplay, server availability or performance on every Mac. The new KBM identity was read directly from the public catalog archive, ZIP CRC-checked and validated with the current structural/unique patch-location checks on a separate copy.
 
+Revision 2 adds **44.00.1 Regular (3)**, independently read from the catalog archive and ZIP CRC-checked. Its exact executable hash is `89f7b7dc6588e2042d8d6ae9e130e00e2aeafb1931972151e014896f52b7dfff`. The unique-location structural patch path and signed-registry preparation check pass on separate copies. This does not assert gameplay testing on every Mac.
+
 ## Client behavior (2.1.2 and newer)
 
 - Fetch the small registry in the background when refreshing the IPA catalog and before preparing an installation.
