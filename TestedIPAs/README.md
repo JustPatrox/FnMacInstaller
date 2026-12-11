@@ -10,6 +10,8 @@ Revision 1 contains the seven previously validated identities plus the updated *
 
 Revision 2 adds **44.00.1 Regular (3)**, independently read from the catalog archive and ZIP CRC-checked. Its exact executable hash is `89f7b7dc6588e2042d8d6ae9e130e00e2aeafb1931972151e014896f52b7dfff`. The unique-location structural patch path and signed-registry preparation check pass on separate copies. This does not assert gameplay testing on every Mac.
 
+Revision 3 adds **44.00.1 Tweaked (3)**: `d8afb79f3138765f46a2862443ee51667b70ce35b8f3d44ccba6bb8920a93349`. The original catalog executable was independently read and CRC-checked; the structural/unique patch-location path passed on a copy. This validates installer preparation, not gameplay on every Mac.
+
 ## Client behavior (2.1.2 and newer)
 
 - Fetch the small registry in the background when refreshing the IPA catalog and before preparing an installation.
