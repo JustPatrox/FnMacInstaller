@@ -5,11 +5,17 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.4**, internal build **51**.
+Working version: **2.1.5**, internal build **52**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.5
+
+Version **2.1.5**, internal build **52**.
+
+- Uses FnMacBypass V44.11.2 for new installations and **Repair installed Fortnite**, from the fixed upstream release URL with SHA-256 verification. The published dylib matches the supplied FnMac-V44.11.2.dylib byte for byte. The existing linked filename is preserved for installed-game compatibility.
 
 ## 2.1.4
 

@@ -32,10 +32,10 @@ struct GitHubRelease: Decodable {
     func files(where match: (ReleaseAsset) -> Bool) -> [ReleaseAsset] { assets.filter(match) }
 }
 enum BypassDownload {
-    static let version = "44.10.2"
-    static let name = "FnMacBypass-V44.10.2.dylib"
-    static let dylibURL = URL(string: "https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.10.2/FnMacBypass-V44.10.2.dylib")!
-    static let checksumURL = URL(string: "https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.10.2/FnMacBypass-V44.10.2.dylib.sha256")!
+    static let version = "44.11.2"
+    static let name = "FnMacBypass-V44.11.2.dylib"
+    static let dylibURL = URL(string: "https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.11.2/FnMacBypass-V44.11.2.dylib")!
+    static let checksumURL = URL(string: "https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.11.2/FnMacBypass-V44.11.2.dylib.sha256")!
     static func digest(_ text: String) -> String? {
         let value = (text.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? "").lowercased()
         return value.count == 64 && value.allSatisfy({ $0.isHexDigit }) ? value : nil
