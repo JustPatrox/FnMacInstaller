@@ -446,6 +446,34 @@ enum Compatibility {
         }
         try bypass.data.write(to:target,options:.atomic)
         try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:target.path)
+        let redundant = ["FnMacBypass-V44.10.2.dylib", bypass.name].filter { $0 != bypassLinkedName }
+        let extras = try fm.contentsOfDirectory(at:frameworks,includingPropertiesForKeys:nil).filter { redundant.contains($0.lastPathComponent) }
+        guard !extras.isEmpty else { return }
+        for file in extras {
+            let values = try file.resourceValues(forKeys:keys)
+            guard values.isRegularFile == true, values.isSymbolicLink != true, values.linkCount == 1 else {
+                throw fail("Invalid extra library in Frameworks: \(file.lastPathComponent)")
+            }
+        }
+        var scanFailed = false
+        guard let files = fm.enumerator(at:app,includingPropertiesForKeys:Array(keys),errorHandler:{ _,_ in scanFailed=true; return false }) else {
+            throw fail("Could not check library references.")
+        }
+        for case let file as URL in files {
+            let values = try file.resourceValues(forKeys:keys)
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                  file.path != target.path, !extras.contains(where: { $0.path == file.path }) else { continue }
+            let handle = try FileHandle(forReadingFrom:file)
+            let magic = try handle.read(upToCount:4)
+            try handle.close()
+            guard let magic, [[0xcf,0xfa,0xed,0xfe],[0xca,0xfe,0xba,0xbe],[0xca,0xfe,0xba,0xbf]].contains(Array(magic)) else { continue }
+            let binary = try Data(contentsOf:file,options:.alwaysMapped)
+            for extra in extras where binary.range(of:Data(extra.lastPathComponent.utf8)) != nil {
+                throw fail("Another component still references \(extra.lastPathComponent). The existing installation was not changed.")
+            }
+        }
+        guard !scanFailed else { throw fail("Could not check all library references.") }
+        for extra in extras { try fm.removeItem(at:extra) }
     }
 
     static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil, optionalDylibs:[OptionalDylib] = [], bypassFetcher:(URL,Int)throws->Data = {try ReleaseUpdater.download($0,limit:$1)}, progress:(String)->Void = {_ in}) throws {
@@ -460,7 +488,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.1.5 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.1.6 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }

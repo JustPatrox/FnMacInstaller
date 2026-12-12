@@ -5,11 +5,17 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.5**, internal build **52**.
+Working version: **2.1.6**, internal build **53**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.6
+
+Version **2.1.6**, internal build **53**.
+
+- Installation and repair clean up redundant 44.10.2 and 44.11.2 library files in staged Frameworks, preserving the linked filename.
 
 ## 2.1.5
 

@@ -81,7 +81,22 @@ func fetchFixture(_ url:URL,_ limit:Int)throws->Data {
 }
 let staged=try fakeApp("Separate.app")
 let alias=try oldBase(staged)
+let extraFolder=alias.deletingLastPathComponent()
+let stale=extraFolder.appendingPathComponent("FnMacBypass-V44.10.2.dylib")
+let duplicate=extraFolder.appendingPathComponent(BypassDownload.name)
+let unrelated=extraFolder.appendingPathComponent("Keep.dylib")
+for file in [stale,duplicate,unrelated] { try fixture.write(to:file) }
 try Compatibility.installBypass(verified,into:staged)
+baseCheck(!fm.fileExists(atPath:stale.path) && !fm.fileExists(atPath:duplicate.path),"EXTRA_COPIES_REMOVED")
+baseCheck(try Data(contentsOf:unrelated)==fixture,"UNRELATED_LIBRARY_PRESERVED")
+try fixture.write(to:stale)
+try (fixture+Data(stale.lastPathComponent.utf8)).write(to:unrelated)
+baseReject("REFERENCED_LIBRARY_PROTECTED") {try Compatibility.installBypass(verified,into:staged)}
+try fm.removeItem(at:stale)
+try fm.createSymbolicLink(at:stale,withDestinationURL:unrelated)
+baseReject("EXTRA_SYMLINK_REJECTED") {try Compatibility.installBypass(verified,into:staged)}
+try fm.removeItem(at:stale)
+try fm.removeItem(at:unrelated)
 baseCheck(try Data(contentsOf:alias)==fixture,"BASE_INSTALLED_TO_LINKED_ALIAS")
 baseCheck(!fm.fileExists(atPath:staged.appendingPathComponent("Frameworks/FnMacOptional").path),"BASE_INSTALL_DOES_NOT_CREATE_OPTIONAL_SELECTION")
 let entry=try OptionalDylibs.read(fixtureURL)
