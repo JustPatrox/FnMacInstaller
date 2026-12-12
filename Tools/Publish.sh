@@ -4,7 +4,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 [ "$#" -eq 1 ] && [ -f "$1" ] || { printf 'Usage: Publish.sh /absolute/path/to/update-private.key\n' >&2; exit 64; }
 KEY="$1"
-[ "$(gh api user --jq .login | tr '[:upper:]' '[:lower:]')" = justpatrox ] || { printf 'Authenticate as JustPatrox first.\n' >&2; exit 1; }
+case "$(gh api user --jq .login | tr '[:upper:]' '[:lower:]')" in justpatrox|alexgrdev) ;; *) printf 'Authenticate as JustPatrox or AlexGRDev first.\n' >&2; exit 1 ;; esac
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || { printf 'Commit the source/version changes first.\n' >&2; exit 1; }
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Installer-Info.plist)"
 TAG="v$VERSION"
