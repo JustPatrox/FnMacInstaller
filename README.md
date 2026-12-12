@@ -5,11 +5,19 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.3**, internal build **50**.
+Working version: **2.1.4**, internal build **51**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.4
+
+Version **2.1.4**, internal build **51**.
+
+- The base compatibility library is pinned to **FnMacBypass V44.11.2** (FnMacNativePort release `V44.11.2`), downloaded from `https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.11.2/FnMacBypass-V44.11.2.dylib`. Its SHA-256 is read from the `.sha256` asset of the same release and verified before the library is placed in the staged app; a missing or mismatching checksum stops the installation.
+- The library is still installed as `Frameworks/FnMacBypass-V44.10.1.dylib`, the name the game executable links. Installation and **Repair Base Library** use the same verified download.
+- V44.11.2 adds the PC profile option. Its voice-site redirect currently fails at runtime and leaves the party platform as iOS; the rest of this bypass has not been verified in game.
 
 ## 2.1.3
 
