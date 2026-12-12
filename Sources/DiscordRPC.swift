@@ -11,6 +11,26 @@ enum FortnitePresence {
     static let artworkURL = "https://raw.githubusercontent.com/JustPatrox/FnMacInstaller/3cc923394d7d33fc627e838d95d4fe0fb4191bb1/Assets/FortniteRPC.png"
     enum Phase: String { case playing = "Playing", loading = "Loading", lobby = "In Lobby", queued = "In Queue", joining = "Joining a Match", match = "In a Match" }
     enum PassKind: String { case free, premium }
+    struct Track: Equatable {
+        let title: String
+        let artist: String
+        let cover: String?
+        let seconds: Int?
+        var caption: String {
+            let label = title + " by " + artist
+            if label.utf8.count <= 128 { return label }
+            var result = ""
+            for ch in label {
+                if result.utf8.count + ch.utf8.count > 125 { break }
+                result.append(ch)
+            }
+            return result + "…"
+        }
+    }
+    struct Performance: Equatable {
+        let track: Track
+        let started: Date
+    }
     struct Context: Equatable {
         var phase: Phase = .playing
         var modeName: String?
@@ -21,11 +41,19 @@ enum FortnitePresence {
         var pass: PassKind?
         var level: Int?
         var matchStarted: Date?
+        var performance: Performance?
     }
     static func activity(phase: Phase, started: Date) -> [String: Any] {
         activity(context: Context(phase: phase), started: started)
     }
     static func activity(context: Context, started: Date) -> [String: Any] {
+        if context.phase == .match, let performance = context.performance {
+            let track = performance.track
+            return ["type": 0, "details": "Playing Festival", "state": track.caption,
+                    "timestamps": ["start": Int(performance.started.timeIntervalSince1970)],
+                    "assets": ["large_image": track.cover ?? artworkURL, "large_text": track.caption],
+                    "instance": false]
+        }
         let title = context.modeName ?? context.variantName ?? "Fortnite"
         // Experience metadata is authoritative for the displayed mode. A
         // playlist name is only a fallback, never a second appended mode.
@@ -217,6 +245,12 @@ final class FortniteModeNames {
     private var variants: [String: String] = [:]
     private var requested: [String: Date] = [:]
     private var playlistsRequested = Date.distantPast
+    private var tracks: [String:FortnitePresence.Track] = [:]
+    private var checkedTrackCache = false
+    private var trackRequest = Date.distantPast
+    private var catalogDate = Date.distantPast
+    private let trackCache: URL?
+    private static let catalogURL = URL(string:"https://fortnitecontent-website-prod07.ol.epicgames.com/content/api/pages/fortnite-game/spark-tracks")!
     private let session: URLSession
     private let networkEnabled: Bool
     private let cache: URL?
@@ -249,6 +283,7 @@ final class FortniteModeNames {
     init(cacheDirectory: URL? = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?.appendingPathComponent("FnMacInstaller/PublicModeNames"), networkEnabled: Bool = true) {
         self.networkEnabled=networkEnabled
         cache=cacheDirectory?.appendingPathComponent("names-v1.json")
+        trackCache=cacheDirectory?.appendingPathComponent("festival-v1.json")
         let config=URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest=5; config.timeoutIntervalForResource=8
         config.httpCookieStorage=nil; config.urlCredentialStorage=nil; config.urlCache=nil
@@ -269,6 +304,72 @@ final class FortniteModeNames {
         defer{try? handle.close()};var st=stat()
         guard fstat(fd,&st)==0,st.st_uid==getuid(),(st.st_mode&S_IFMT)==S_IFREG,st.st_size>=0,st.st_size<=4_194_304 else{return nil}
         return try? handle.read(upToCount:4_194_305)
+    }
+    static func festivalTracks(_ data: Data) -> [String:FortnitePresence.Track]? {
+        guard data.count <= 8_388_608,
+              let entries = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              entries.count <= 12000 else { return nil }
+        var result = [String:FortnitePresence.Track]()
+        for case let value as [String:Any] in entries.values {
+            guard let row = value["track"] as? [String:Any], let sn = row["sn"] as? String,
+                  let id = key(sn), let name = title(row["tt"]), let artist = title(row["an"]) else { continue }
+            var cover: String?
+            if let raw = row["au"] as? String, raw.utf8.count <= 256,
+               raw.hasPrefix("https://cdn2.unrealengine.com/"),
+               let parts = URLComponents(string:raw), parts.host == "cdn2.unrealengine.com",
+               parts.user == nil, parts.password == nil, parts.port == nil,
+               parts.query == nil, parts.fragment == nil, parts.path != "/" {
+                cover = raw
+            }
+            let length = (row["dn"] as? Int).flatMap { (1...3600).contains($0) ? $0 : nil }
+            result[id] = FortnitePresence.Track(title:name,artist:artist,cover:cover,seconds:length)
+        }
+        return result.isEmpty ? nil : result
+    }
+    func festivalTrack(_ id: String?) -> FortnitePresence.Track? {
+        lock.lock()
+        if !checkedTrackCache {
+            checkedTrackCache = true
+            if let file = trackCache, let data = Self.cachedData(file),
+               let rows = Self.festivalTracks(data),
+               let date = try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,
+               date <= Date() {
+                tracks = rows
+                catalogDate = date
+            }
+        }
+        let value = id.flatMap { tracks[$0] }
+        let now = Date()
+        let stale = now.timeIntervalSince(catalogDate) >= 21600
+        let missing = id != nil && value == nil && now.timeIntervalSince(catalogDate) >= 300
+        let fetch = networkEnabled && (stale || missing) && now.timeIntervalSince(trackRequest) >= 60
+        if fetch { trackRequest = now }
+        lock.unlock()
+        if fetch {
+            session.dataTask(with:Self.catalogURL) { [weak self] data,response,error in
+                guard let self, error == nil, let http = response as? HTTPURLResponse,
+                      http.statusCode == 200, http.url?.scheme == "https", http.url?.host == Self.catalogURL.host,
+                      let data, let rows = Self.festivalTracks(data) else { return }
+                self.lock.lock()
+                self.tracks = rows
+                self.catalogDate = Date()
+                self.lock.unlock()
+                guard let file = self.trackCache else { return }
+                self.io.async {
+                    var entries = [String:Any]()
+                    for (id,track) in rows {
+                        var fields: [String:Any] = ["sn":id,"tt":track.title,"an":track.artist]
+                        fields["au"] = track.cover
+                        fields["dn"] = track.seconds
+                        entries[id] = ["track":fields]
+                    }
+                    guard let bytes = try? JSONSerialization.data(withJSONObject:entries), bytes.count <= 4_194_304 else { return }
+                    try? FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+                    try? bytes.write(to:file,options:.atomic)
+                }
+            }.resume()
+        }
+        return value
     }
     private func save() {
         guard let cache else {return}
@@ -334,24 +435,42 @@ final class FortnitePresenceLog {
     private let locationRetry: TimeInterval
     private var expressions: [String: NSRegularExpression] = [:]
     private var selectedExperience: String?
+    private(set) var inFestival = false
+    private var songGameplay = false
+    private var pendingSong: String?
+    private var activeSong: (id:String, start:Date)?
+    private let festivalTrack: (String?) -> FortnitePresence.Track?
     private var selectedPlaylist: String?
     private let experienceTitle: (String)->String?
     private let playlistTitle: (String)->String?
     // Only a bounded, ephemeral coordinator token, never published or logged.
     private var queuedClient: String?
     init(started: Date, logURL: URL? = nil, logLocator: (() -> URL?)? = nil,
-         experienceTitle: @escaping (String)->String? = {_ in nil}, playlistTitle: @escaping (String)->String? = {_ in nil}) {
+         experienceTitle: @escaping (String)->String? = {_ in nil}, playlistTitle: @escaping (String)->String? = {_ in nil},
+         festivalTrack: @escaping (String?) -> FortnitePresence.Track? = { _ in nil }) {
         self.started = started
         self.url = logURL
         self.locateLog = logLocator ?? { Self.locate() }
         self.locationRetry = logLocator == nil ? 30 : 1
         self.experienceTitle=experienceTitle;self.playlistTitle=playlistTitle
+        self.festivalTrack = festivalTrack
         timestamp = DateFormatter()
         timestamp.locale = Locale(identifier: "en_US_POSIX")
         timestamp.timeZone = TimeZone(secondsFromGMT: 0)
         timestamp.dateFormat = "yyyy.MM.dd-HH.mm.ss:SSS"
     }
+    private func endSong() {
+        activeSong = nil
+        pendingSong = nil
+        context.performance = nil
+    }
+    private func resetFestival() {
+        endSong()
+        songGameplay = false
+        inFestival = false
+    }
     private func resetState() {
+        resetFestival()
         context = FortnitePresence.Context(); selectedExperience = nil;selectedPlaylist=nil; queuedClient = nil
     }
     private func capture(_ pattern: String, _ text: String) -> String? {
@@ -376,9 +495,70 @@ final class FortnitePresenceLog {
     func refreshNames() {
         context.modeName=selectedExperience.flatMap { FortniteModeNames.title(experienceTitle($0)) }
         context.variantName=selectedPlaylist.flatMap { FortniteModeNames.title(playlistTitle($0)) }
+        if inFestival && context.modeName == nil && context.variantName == nil { context.variantName = "Festival Main Stage" }
+    }
+    private func refreshTrack() {
+        context.performance = nil
+        guard inFestival, phase == .match else { return }
+        let track = festivalTrack(activeSong?.id)
+        if let activeSong, let track, songGameplay {
+            context.performance = .init(track:track,started:activeSong.start)
+        }
+    }
+    private func beginSong(_ id: String, at date: Date) {
+        guard songGameplay else { return }
+        pendingSong = nil
+        guard activeSong?.id != id else { return }
+        activeSong = (id,date)
+        refreshTrack()
+    }
+    private func festivalEvent(_ line:String, at date:Date) {
+        guard let bracket = line.dropFirst(25).firstIndex(of:"]") else { return }
+        let event = String(line[line.index(after:bracket)...])
+        if event.hasPrefix("LogPilgrimQuickplayStateMachine:"),
+           let state = capture(#"\b(Entering|Leaving) Pilgrim Quickplay state EPilgrimQuickplayState::"#, event),
+           let name = capture(#"EPilgrimQuickplayState::([A-Za-z0-9_]+)\b"#, event) {
+            if state == "Entering" {
+                if !inFestival {
+                    inFestival = true
+                    context.matchStarted = date
+                    phase = .match
+                    queuedClient = nil
+                    refreshNames()
+                }
+                if name != "SongGameplay" { endSong() }
+                songGameplay = name == "SongGameplay"
+            } else if name == "SongGameplay" {
+                songGameplay = false
+                endSong()
+            }
+            return
+        }
+        guard inFestival, phase == .match else { return }
+        if event.hasPrefix("LogPilgrimMusicBattle:"),
+           let code = capture(#"received song to play: ([a-z0-9_-]{1,100})(?:\s|$)"#,event) {
+            pendingSong = FortniteModeNames.key(code)
+            return
+        }
+        guard songGameplay else { return }
+        if event.hasPrefix("LogSparksSongPlayerPlayCoordinator:"),
+                  event.contains("Starting to play song at time:"), let pendingSong {
+            beginSong(pendingSong,at:date)
+        } else if event.hasPrefix("LogSparksMediaStreamer:"),
+                  let code = capture(#"^LogSparksMediaStreamer:\s*(?:Display:\s*)?(?:\[[a-f0-9]+\]\s*)?(?:Playing|Stopping) song ([a-z0-9_-]{1,100})(?:\s|,|$)"#,event),
+                  let id = FortniteModeNames.key(code) {
+            if event.contains("Playing song ") {
+                beginSong(id,at:date)
+            } else {
+                if id == pendingSong { pendingSong = nil }
+                if id == activeSong?.id { activeSong = nil;context.performance = nil }
+            }
+        }
     }
     func consume(_ line: String) {
-        let interesting = line.contains("LogLoad: LoadMap:") || line.contains("LogWorld: Bringing World ") ||
+        let festival = line.contains("LogPilgrimQuickplayStateMachine:") || line.contains("LogSparksMediaStreamer:") ||
+            line.contains("LogPilgrimMusicBattle:") || line.contains("LogSparksSongPlayerPlayCoordinator:")
+        let interesting = festival || line.contains("LogLoad: LoadMap:") || line.contains("LogWorld: Bringing World ") ||
             line.contains("LogFortMatchSettings:") || line.contains("LogMatchmaking:") ||
             line.contains("LogFortPreloadManager: OnPreloadStarted Product.BR [") ||
             (line.contains("LogFort: PLAYLIST:") && line.contains("PlaylistName is "))
@@ -387,6 +567,7 @@ final class FortnitePresenceLog {
               line.distance(from: line.startIndex, to: close) == 24,
               let date = timestamp.date(from: String(line[line.index(after: line.startIndex)..<close])),
               date >= started.addingTimeInterval(-1), date <= Date().addingTimeInterval(60) else { return }
+        if festival { festivalEvent(line,at:date);return }
         if line.contains("LogFortMatchSettings: LogClientMatchSettings:") {
             if let link = capture(#"link ([A-Za-z0-9_-]{1,100})\b"#, line) {
                 experience(link)
@@ -421,13 +602,17 @@ final class FortnitePresenceLog {
                 queuedClient = nil; phase = .lobby; context.matchStarted = nil
             }
         }
-        if line.contains("LogLoad: LoadMap:") { phase = .loading; context.matchStarted = nil }
+        if line.contains("LogLoad: LoadMap:") { resetFestival();phase = .loading; context.matchStarted = nil }
         if line.contains("LogWorld: Bringing World ") && line.contains(" up for play") {
-            if line.contains("/Game/Maps/Frontend.") { phase = .lobby; context.matchStarted = nil; queuedClient = nil }
+            if line.contains("/Game/Maps/Frontend.") { resetFestival();phase = .lobby; context.matchStarted = nil; queuedClient = nil }
             else if let range = line.range(of: "LogWorld: Bringing World ") {
                 let map = line[range.upperBound...].trimmingCharacters(in: .whitespaces)
-                if map.hasPrefix("/"), map.contains("/Maps/"), !map.hasPrefix("/Engine/"), !map.hasPrefix("/Temp/") {
-                    if phase != .match { context.matchStarted = date }
+                if map.hasPrefix("/SparksLobby/Map/") {
+                    if !inFestival { resetFestival();inFestival = true;context.matchStarted = date }
+                    phase = .match;queuedClient = nil;refreshNames()
+                } else if map.hasPrefix("/"), map.contains("/Maps/"), !map.hasPrefix("/Engine/"), !map.hasPrefix("/Temp/") {
+                    if phase != .match || inFestival { context.matchStarted = date }
+                    resetFestival()
                     phase = .match; queuedClient = nil
                 }
             }
@@ -453,7 +638,8 @@ final class FortnitePresenceLog {
     // allocating Strings; keep the normal parser authoritative for candidate lines.
     private static let rpcCategories: [StaticString] = [
         "LogLoad:", "LogWorld:", "LogFortMatchSettings:", "LogMatchmaking:",
-        "LogFortPreloadManager:", "LogFort:"
+        "LogFortPreloadManager:", "LogFort:", "LogPilgrimQuickplayStateMachine:", "LogSparksMediaStreamer:",
+        "LogPilgrimMusicBattle:", "LogSparksSongPlayerPlayCoordinator:"
     ]
     private func consumeBytes(_ p: UnsafeRawPointer, _ n: Int) {
         guard n >= 26, n <= 4096, p.load(as: UInt8.self) == 91 else {return}
@@ -493,7 +679,12 @@ final class FortnitePresenceLog {
         }
     }
     func update() -> FortnitePresence.Phase {
-        defer {refreshNames()}
+        defer {
+            refreshNames()
+            refreshTrack()
+            if let song = context.performance, let seconds = song.track.seconds,
+               Date().timeIntervalSince(song.started) > Double(seconds) + 30 { endSong() }
+        }
         if url == nil && Date() >= nextLocationAttempt {
             url = locateLog(); nextLocationAttempt = Date().addingTimeInterval(locationRetry)
         }
@@ -556,6 +747,7 @@ final class DiscordPresenceMonitor {
     private var lock: Int32
     private let log: FortnitePresenceLog
     private let modeNames: FortniteModeNames
+    private var monitoring = false
     private var timer: Timer?
     private var rpc: DiscordRPC?
     private var previous: FortnitePresence.Context?
@@ -572,7 +764,8 @@ final class DiscordPresenceMonitor {
         let names=FortniteModeNames()
         self.modeNames=names
         self.log = FortnitePresenceLog(started: started, logLocator: logLocator,
-            experienceTitle:{names.experienceTitle($0)}, playlistTitle:{names.playlistTitle($0)})
+            experienceTitle:{names.experienceTitle($0)}, playlistTitle:{names.playlistTitle($0)},
+            festivalTrack:{names.festivalTrack($0)})
         let path = lockDirectory.appendingPathComponent("discord-\(app.processIdentifier)-\(Int(started.timeIntervalSince1970)).lock").path
         lock = Darwin.open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard lock >= 0 else { return nil }
@@ -588,15 +781,20 @@ final class DiscordPresenceMonitor {
     }
     private func begin() {
         precondition(Thread.isMainThread)
-        guard timer == nil else { return }
+        guard !monitoring else { return }
+        monitoring = true
         pollingActivity.start()
         tick()
-        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
+    }
+    private func schedulePoll(after interval:TimeInterval) {
+        guard monitoring else { return }
+        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.tick() }
         self.timer = timer
         RunLoop.main.add(timer,forMode:.common)
     }
     private func tick() {
         if app.isTerminated {
+            monitoring = false
             timer?.invalidate(); timer = nil
             pollingActivity.stop()
             queue.async { [self] in
@@ -613,19 +811,25 @@ final class DiscordPresenceMonitor {
         queue.async { [self] in
             guard !closed else { return }
             _ = log.update()
+            let interval:TimeInterval = log.inFestival ? 1 : 5
+            defer {
+                DispatchQueue.main.async { [weak self] in self?.schedulePoll(after:interval) }
+            }
             var context = log.context
-            if let game = app.bundleURL { context.pass = FortnitePresence.confirmedPass(game: game) }
+            if context.performance == nil, let game = app.bundleURL { context.pass = FortnitePresence.confirmedPass(game: game) }
             if rpc == nil && Date() >= nextConnect {
                 let connection = DiscordRPC()
                 do { try connection.connectAvailable(); rpc = connection; previous = nil }
                 catch { nextConnect = Date().addingTimeInterval(30); return }
             }
-            guard let rpc, previous != context || Date().timeIntervalSince(lastSent) >= 20 else { return }
+            let changed = context.performance != nil ? previous?.performance != context.performance : previous != context
+            guard let rpc, changed || Date().timeIntervalSince(lastSent) >= 20 else { return }
             do {
                 try rpc.setActivity(pid: app.processIdentifier, activity: FortnitePresence.activity(context: context, started: started))
                 if previous != context { print("DISCORD_RPC_ACK=" + context.phase.rawValue + " MODE=" + (context.modeName ?? context.variantName ?? "Unknown") + " PASS=" + (context.pass?.rawValue ?? "Unknown")); fflush(stdout) }
                 if previous != context || Date().timeIntervalSince(lastDiagnostic) >= 60 {
-                    diagnostics("RPC_ACK phase=" + context.phase.rawValue + " mode=" + (context.modeName ?? context.variantName ?? "Unknown"))
+                    let nowPlaying = context.performance == nil ? "" : " festivalSong=active"
+                    diagnostics("RPC_ACK phase=" + context.phase.rawValue + " mode=" + (context.modeName ?? context.variantName ?? "Unknown") + nowPlaying)
                     lastDiagnostic = Date()
                 }
                 previous = context; lastSent = Date()

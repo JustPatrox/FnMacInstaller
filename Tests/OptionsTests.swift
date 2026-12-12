@@ -16,6 +16,13 @@ check(unavailable === store && suiteCalls == 1,"UNAVAILABLE_SUITE_NO_STARTUP_CRA
 let other=FnMacOptions.preferenceStore(named:"valid.suite",applicationID:"test.app",standard:store,makeSuite:{_ in legacy})
 check(other === legacy,"OTHER_APP_SHARED_SUITE_PRESERVED")
 let definition=FnMacOptions.definitions.first{$0.key == FnMacOptions.titleBarKey}!
+let backupSetting=FnMacOptions.definitions.first{$0.key == FnMacOptions.keepPreviousAppKey}!
+check(backupSetting.section=="Installation" && !backupSetting.defaultValue && !FnMacOptions.value(backupSetting,in:store),"REPLACEMENT_BACKUP_INSTALLATION_DEFAULT_OFF")
+FnMacOptions.set(true,key:backupSetting.key,in:store,legacy:legacy)
+check(FnMacOptions.value(backupSetting,in:store),"REPLACEMENT_BACKUP_OPT_IN_PERSISTS")
+FnMacOptions.reset(in:store,legacy:legacy)
+check(!FnMacOptions.value(backupSetting,in:store),"REPLACEMENT_BACKUP_RESET_OFF")
+
 check(!FnMacOptions.definitions.contains{$0.key == FnMacOptions.framePacingKey},"VSYNC_CHECKBOX_REMOVED")
 let untested=FnMacOptions.definitions.first{$0.key == FnMacOptions.untestedIPAKey}!
 check(!FnMacOptions.value(untested,in:store),"UNTESTED_IPA_DEFAULT_OFF")
@@ -27,10 +34,12 @@ store.set(false,forKey:FnMacOptions.framePacingKey)
 check(FnMacOptions.launchEnvironment(in:store)["FNMAC_FRAME_PACING"] == "0","OLD_DISABLED_PREFERENCE_IGNORED")
 store.removeObject(forKey:FnMacOptions.framePacingKey)
 check(FnMacOptions.value(definition,in:store),"TITLEBAR_DEFAULT_ON")
-check(FnMacOptions.gameArguments(launchArguments:[]).isEmpty,"BORDERLESS_NOT_FORCED_WITHOUT_CHOICE")
-check(FnMacOptions.gameArguments(launchArguments:["-fnmactweak.borderlessWindowEnabled","NO"]) == ["-fnmactweak.borderlessWindowEnabled","NO"],"BORDERLESS_EXPLICIT_NO_FORWARDED")
-check(FnMacOptions.gameArguments(launchArguments:["-fnmactweak.borderlessWindowEnabled","yes"]) == ["-fnmactweak.borderlessWindowEnabled","YES"],"BORDERLESS_EXPLICIT_YES_FORWARDED")
-check(FnMacOptions.gameArguments(launchArguments:["-fnmactweak.borderlessWindowEnabled","maybe"]).isEmpty,"BORDERLESS_INVALID_IGNORED")
+let initialWindow = ["-ApplePersistenceIgnoreState", "YES", "-windowed"]
+check(FnMacOptions.gameArguments(launchArguments:[]) == initialWindow,"WINDOWED_BEFORE_OPEN_WITHOUT_BORDERLESS_OVERRIDE")
+check(FnMacOptions.gameArguments(launchArguments:["-fnmactweak.borderlessWindowEnabled","NO"]) == initialWindow + ["-fnmactweak.borderlessWindowEnabled","NO"],"BORDERLESS_EXPLICIT_NO_FORWARDED")
+check(FnMacOptions.gameArguments(launchArguments:["-fnmactweak.borderlessWindowEnabled","yes"]) == initialWindow + ["-fnmactweak.borderlessWindowEnabled","YES"],"BORDERLESS_EXPLICIT_YES_FORWARDED")
+check(FnMacOptions.gameArguments(launchArguments:["-fnmactweak.borderlessWindowEnabled","maybe"]) == initialWindow,"BORDERLESS_INVALID_IGNORED")
+check(FnMacOptions.gameArguments(launchArguments:["-ResX=2560", "-fullscreen", "-vsync", "-fnmactweak.borderlessWindowEnabled"]) == initialWindow,"NO_RESOLUTION_OR_GRAPHICS_OVERRIDES")
 store.set(false,forKey:definition.key)
 FnMacOptions.prepareDefaults(in:store,legacy:legacy)
 check(!FnMacOptions.value(definition,in:store),"TITLEBAR_EXPLICIT_OFF_PRESERVED")

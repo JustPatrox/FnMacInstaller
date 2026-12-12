@@ -24,7 +24,7 @@ for profile in FnMacCompatibilityProfile.allCases {
     check(env["FNMAC_CONTINUE_RUN"] == ([FnMacCompatibilityProfile.recommended, .continueRun].contains(profile) ? "1" : "0"), "PROFILE_MOVIES_" + profile.rawValue)
     check(env["FNMAC_WINDOW_REFRESH_POLICY"] == (profile.historicalWindowVersion ?? "current"), "PROFILE_WINDOW_REFRESH_" + profile.rawValue)
     check(env["FNMAC_TITLEBAR_POLICY"] == (profile.legacyNativeTitleBar ? "legacy-native" : "overlay"), "PROFILE_TITLEBAR_POLICY_" + profile.rawValue)
-    check(FnMacOptions.gameArguments(launchArguments:[]).isEmpty, "PROFILE_KBM_BORDERLESS_NOT_FORCED_" + profile.rawValue)
+    check(FnMacOptions.gameArguments(launchArguments:[]) == ["-ApplePersistenceIgnoreState", "YES", "-windowed"], "PROFILE_WINDOWED_NO_KBM_OVERRIDE_" + profile.rawValue)
     check(env["FNMAC_FRAME_PACING"] == "0", "PROFILE_PACING_" + profile.rawValue)
     check(env["FNMAC_SHOW_TITLEBAR"] == "0" && !FnMacOptions.discordRPCEnabled(arguments: [], in: store), "PROFILE_PRESERVES_OPTIONS_" + profile.rawValue)
 }

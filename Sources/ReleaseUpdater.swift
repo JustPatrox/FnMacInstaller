@@ -55,6 +55,11 @@ enum ReleaseUpdater {
     static let fm = FileManager.default
     static let maximumPayload = 64*1024*1024
     static func fail(_ message: String) -> UpdateFailure { UpdateFailure(message: message) }
+    static func prepareGamePrivacy(_ info:inout [String:Any]) {
+        let key="NSMicrophoneUsageDescription"
+        if let text=info[key] as? String,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {return}
+        info[key]="Fortnite requests microphone access for voice chat. You can deny access and keep playing."
+    }
     static func build(_ app: URL) -> Int {
         guard let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
               let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String:Any] else { return 0 }
@@ -290,6 +295,7 @@ enum ReleaseUpdater {
         }
         let infoURL=candidate.appendingPathComponent("Contents/Info.plist");var info=try plist(infoURL)
         guard info["CFBundleIdentifier"] as? String == "local.fnmacinstaller.fortnite" else { throw fail("Wrong compatibility application identity.") }
+        prepareGamePrivacy(&info)
         info["CFBundleVersion"]=String(manifest.build);info["CFBundleShortVersionString"]=manifest.version
         if let schema = metadata["CompatibilityProfilesSchema"] as? Int, (1...3).contains(schema) { info["FnMacCompatibilityProfilesSchema"] = schema }
         try PropertyListSerialization.data(fromPropertyList:info,format:.xml,options:0).write(to:infoURL,options:.atomic)

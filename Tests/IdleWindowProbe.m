@@ -23,12 +23,16 @@ static NSString *fixtureHome(void) {return @"/dev/null";}
 #undef NSHomeDirectory
 
 static NSWindow *testWindow;
+static BOOL fixtureFullscreen,fixtureOccluded,fixtureActive;
 @interface FixtureApp:NSApplication @end
 @implementation FixtureApp
+- (BOOL)isActive {return fixtureActive;}
 - (NSArray *)windows {return testWindow ? @[testWindow] : [super windows];}
 @end
 @interface FixtureWindow:NSWindow @end
 @implementation FixtureWindow
+- (NSWindowStyleMask)styleMask {return [super styleMask] | (fixtureFullscreen ? NSWindowStyleMaskFullScreen:0);}
+- (NSWindowOcclusionState)occlusionState {return fixtureOccluded ? 0:NSWindowOcclusionStateVisible;}
 - (BOOL)isVisible {return YES;}
 @end
 @interface FIOSView:NSObject
@@ -81,5 +85,62 @@ int main(void){@autoreleasepool {
     [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeBackingPropertiesNotification object:testWindow];
     settle();NSUInteger backing=view.rebuilds-before;
     printf("PROFILE=%s INITIAL=%lu IDLE_REBUILDS=%lu RESIZE_BURST=%lu BACKING_CHANGE=%lu\n",getenv("FNMAC_WINDOW_REFRESH_POLICY"),(unsigned long)initial,(unsigned long)idle,(unsigned long)resize,(unsigned long)backing);
-    return !(initial>=1 && idle==0 && resize==1 && backing==1);
+    fixtureFullscreen=YES;
+    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    before=view.rebuilds;
+    [center postNotificationName:NSWindowDidChangeBackingPropertiesNotification object:testWindow];
+    fixtureOccluded=YES;
+    settle();
+    for(int i=0;i<3;i++) {
+        [center postNotificationName:NSWindowDidChangeBackingPropertiesNotification object:testWindow];
+        [center postNotificationName:NSWindowDidResizeNotification object:testWindow];
+        settle();
+    }
+    NSUInteger hidden=view.rebuilds-before;
+    before=view.rebuilds;
+    fixtureOccluded=NO;
+    for(int i=0;i<20;i++)[center postNotificationName:NSWindowDidChangeOcclusionStateNotification object:testWindow];
+    settle();
+    NSUInteger resumed=view.rebuilds-before;
+    before=view.rebuilds;
+    [center postNotificationName:NSWindowDidChangeOcclusionStateNotification object:testWindow];
+    settle();
+    NSUInteger redundant=view.rebuilds-before;
+    fixtureOccluded=YES;
+    [center postNotificationName:NSWindowDidChangeBackingPropertiesNotification object:testWindow];
+    settle();
+    before=view.rebuilds;
+    fixtureActive=YES;
+    [center postNotificationName:NSApplicationDidBecomeActiveNotification object:NSApp];
+    settle();
+    NSUInteger activated=view.rebuilds-before;
+    printf("HIDDEN=%lu RESUMED=%lu REDUNDANT=%lu ACTIVATED=%lu\n",(unsigned long)hidden,(unsigned long)resumed,(unsigned long)redundant,(unsigned long)activated);
+    fixtureOccluded=NO;
+    NSUInteger during=0,completed=0;
+    for(int i=0;i<2;i++) {
+        before=view.rebuilds;
+        [center postNotificationName:i?NSWindowWillEnterFullScreenNotification:NSWindowWillExitFullScreenNotification object:testWindow];
+        view.bounds=CGRectMake(0,0,i?3325:900,i?1403:640);
+        [center postNotificationName:NSWindowDidResizeNotification object:testWindow];
+        settle();
+        [center postNotificationName:NSWindowDidChangeBackingPropertiesNotification object:testWindow];
+        settle();
+        during+=view.rebuilds-before;
+        before=view.rebuilds;
+        fixtureFullscreen=i!=0;
+        [center postNotificationName:i?NSWindowDidEnterFullScreenNotification:NSWindowDidExitFullScreenNotification object:testWindow];
+        settle();
+        completed+=view.rebuilds-before;
+    }
+    before=view.rebuilds;
+    [center postNotificationName:NSWindowWillExitFullScreenNotification object:testWindow];
+    [center postNotificationName:NSWindowDidChangeBackingPropertiesNotification object:testWindow];
+    settle();
+    NSUInteger early=view.rebuilds-before;
+    before=view.rebuilds;
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.1]];
+    [testTick fire];settle();
+    NSUInteger recovery=view.rebuilds-before;
+    printf("DURING=%lu COMPLETED=%lu EARLY=%lu RECOVERY=%lu\n",(unsigned long)during,(unsigned long)completed,(unsigned long)early,(unsigned long)recovery);
+    return !(during==0 && completed==2 && early==0 && recovery==1 && hidden==0 && resumed==1 && redundant==0 && activated==1 && initial>=1 && idle==0 && resize==1 && backing==1);
 }}

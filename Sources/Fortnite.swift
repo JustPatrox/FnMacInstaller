@@ -164,7 +164,8 @@ config.environment.merge(FnMacOptions.launchEnvironment) { _, new in new }
 config.environment["FNMAC_SESSION_CHANNEL"] = sessionChannel
 config.environment["FNMAC_SESSION_HOST_PID"] = String(getpid())
 config.arguments = FnMacOptions.gameArguments()
-print("BORDERLESS_ARGUMENT=" + (config.arguments.last ?? "saved-or-default"))
+let borderless = config.arguments.firstIndex(of: "-" + FnMacOptions.borderlessKey).map { config.arguments[$0 + 1] }
+print("BORDERLESS_ARGUMENT=" + (borderless ?? "saved-or-default"))
 if ProcessInfo.processInfo.environment["FNMAC_EXPERIMENTAL_POINTER_LOCK"] == "1" {
     config.environment["FNMAC_EXPERIMENTAL_POINTER_LOCK"] = "1"
 }

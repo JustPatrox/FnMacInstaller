@@ -55,12 +55,22 @@ def server(conn, scenario):
     send(conn, 3, b'activity-ping')
     assert receive(conn) == (4, b'activity-ping')
     send(conn, 1, {'cmd': 'SET_ACTIVITY', 'nonce': command['nonce'], 'data': activity}, fragment=True)
+    if scenario == 'festival':
+        for song, art, start in [('First by Artist A', 'a', 1700000001), ('Next by Artist B', 'b', 1700000105)]:
+            op, raw = receive(conn)
+            command = json.loads(raw)
+            assert op == 1 and command['cmd'] == 'SET_ACTIVITY' and command['args']['pid'] == args['pid']
+            card = command['args']['activity']
+            assert card['details'] == 'Playing Festival' and card['state'] == song
+            assert card['assets'] == {'large_image': 'https://cdn2.unrealengine.com/' + art + '.jpg', 'large_text': song}
+            assert card['timestamps'] == {'start': start}
+            send(conn, 1, {'cmd': 'SET_ACTIVITY', 'nonce': command['nonce'], 'data': card})
     op, raw = receive(conn); command = json.loads(raw)
     assert command['args']['activity'] is None and command['args']['pid'] == args['pid']
     send(conn, 1, {'cmd': 'SET_ACTIVITY', 'nonce': command['nonce'], 'data': None})
 
 with tempfile.TemporaryDirectory(prefix='fnrpc-', dir='/tmp') as directory:
-    for scenario, expected in [('success', 0), ('reject', 2), ('oversize', 1), ('truncated', 1), ('stall', 1), ('badjson', 1), ('close', 1)]:
+    for scenario, expected in [('success', 0), ('festival', 0), ('reject', 2), ('oversize', 1), ('truncated', 1), ('stall', 1), ('badjson', 1), ('close', 1)]:
         path = str(pathlib.Path(directory) / scenario)
         listener = socket.socket(socket.AF_UNIX); listener.bind(path); listener.listen(1)
         errors = []
@@ -72,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix='fnrpc-', dir='/tmp') as directory:
             except Exception as error:
                 errors.append(error)
         thread = threading.Thread(target=run, daemon=True); thread.start()
-        result = subprocess.run([binary, '--client', path], capture_output=True, text=True, timeout=6)
+        result = subprocess.run([binary, '--client', path] + (['--festival'] if scenario == 'festival' else []), capture_output=True, text=True, timeout=6)
         thread.join(6); listener.close()
         assert not thread.is_alive() and not errors, (scenario, errors)
         assert result.returncode == expected, (scenario, result.stdout, result.stderr)

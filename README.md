@@ -5,11 +5,27 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.3**, internal build **50**.
+Working version: **2.1.4**, internal build **51**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.4
+
+Version **2.1.4**, internal build **51**.
+
+- Discord Rich Presence now shows **Playing Festival** with the current song, artist, cover and elapsed song time on Main Stage. Previews and lobby music are ignored.
+
+- Defaults Festival Main Stage Mobile Gameplay Orientation to **Landscape** when the first native client-settings download finishes at startup. The game’s HTTP delegate receives only the adjusted Festival enum in that compressed profile; VSync, graphics, bindings and other partitions stay unchanged. Later in-session choices are not forced and no installer checkbox is added. Network requests, transport responses, headers, errors and non-settings bodies retain their normal handling.
+- Preserves the Metal drawable aspect ratio, including portrait content, instead of stretching it to the Mac window. Letterboxing/pillarboxing uses a black background; game render dimensions and graphics preferences are not overwritten. Touch/click coordinates are transformed into that content area, and black bars do not deliver game clicks.
+- Preserves native window sizing without a fixed launch resolution. Fullscreen transitions and transparent or high-level KBM windows are left alone.
+- Opens in a window. The first Catalyst scene starts with fullscreen unavailable until the first local click, key press or menu interaction. The legacy fullscreen flag is ignored, with no timer or automatic mode change. Reopening a running game leaves its window alone.
+- Declares microphone usage on the responsible outer Fortnite launcher to prevent the Festival TCC termination seen when joining voice chat. macOS still controls consent; this does not grant microphone access. New installations, profile-runtime refreshes and updates applied by this installer add the declaration.
+- An old launcher applying a runtime update with old updater code cannot migrate new outer Info.plist keys. For existing installations use this installer’s **Compatibility profile → Apply** once, even after an automatic runtime update; the metadata repair is detected at the same build.
+
+- Adds **Replace** immediately left of **Back** when a recognized external Fortnite installation occupies the destination. The message now says **Replace it or choose another output folder**.
+- Replacement requires the button's explicit approval, prepares and verifies a new app before swapping, leaves game-data folders untouched and removes the previous app after success by default. **Installation → Keep previous app when replacing** optionally retains it under a `.noindex` backup; the setting defaults off. A failed swap restores the previous app. Unrelated folders, links and stale approvals remain rejected.
 
 ## 2.1.3
 
@@ -306,6 +322,10 @@ When enabled, the native title and window buttons overlay the game itself: the c
 This release includes the verified receipt-refresh scope correction and native Discord Rich Presence described below. The unfinished mouse-lock experiment remains opt-in for development (`FNMAC_EXPERIMENTAL_POINTER_LOCK=1`) and is **not** enabled or advertised as fixed for public users.
 
 ## Discord Rich Presence
+
+On Festival Main Stage the launcher follows the game's local performance events, rather than using the last song loaded or previewed. It checks the log once per second during Festival and every five seconds elsewhere. Each performance uses its own start time. On the results screen or after leaving Festival, normal game presence returns.
+
+Song metadata comes from [Epic’s public track catalog](https://fortnitecontent-website-prod07.ol.epicgames.com/content/api/pages/fortnite-game/spark-tracks). The launcher fetches the same catalog for everyone, caches only public song fields, and refreshes it in the background. Missing artwork uses the game icon. Unknown songs show normal mode information until the catalog resolves them.
 
 The native launcher contains a lightweight local Discord IPC client, using the public Fortnite RPC application identity `432980957394370572`, verified against Discord's [application metadata](https://discord.com/api/v10/applications/432980957394370572/rpc). Its old registered `fortnite` image is the blue F. Rich Presence instead uses the same current purple F as the installed app, published as a standard PNG at a pinned public repository revision (`Assets/FortniteRPC.png`), using Discord's documented external-image URL support. This changes only `assets.large_image`, not the app/installer icons or the IPA. This is a custom integration, not Epic's original integration or an endorsement. Discord's newer detectable-game identity is not substituted for the RPC identity.
 

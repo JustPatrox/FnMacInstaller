@@ -44,6 +44,44 @@ rejects("LINK_DESTINATION_REJECTED") {_ = try InstallTransaction.existing(at:lin
 let foreign=root.appendingPathComponent("Foreign.app");try fm.createDirectory(at:foreign,withIntermediateDirectories:true)
 rejects("UNRELATED_FOLDER_REJECTED") {_ = try InstallTransaction.existing(at:foreign)}
 
+func externalFixture(_ name:String,flat:Bool=false)throws->URL {
+    let app=root.appendingPathComponent(name)
+    let folder=flat ? app:app.appendingPathComponent("Contents")
+    let binary=flat ? app.appendingPathComponent("Game"):folder.appendingPathComponent("MacOS/Game")
+    try fm.createDirectory(at:binary.deletingLastPathComponent(),withIntermediateDirectories:true)
+    try PropertyListSerialization.data(fromPropertyList:["CFBundleIdentifier":"com.epicgames.FortniteGame","CFBundleExecutable":"Game"],format:.xml,options:0).write(to:folder.appendingPathComponent("Info.plist"))
+    try Data("old-external-game".utf8).write(to:binary)
+    try Data("external".utf8).write(to:app.appendingPathComponent("marker"));return app
+}
+for flat in [false,true] {
+    let external=try externalFixture("External-"+String(flat)+".app",flat:flat)
+    rejects("EXTERNAL_DEFAULT_REJECTED_"+String(flat)){_ = try InstallTransaction.existing(at:external)}
+    let approval=try InstallTransaction.existing(at:external,allowExternal:true)
+    expect(approval?.external == true,"EXTERNAL_EXPLICIT_APPROVAL_"+String(flat))
+    let next=try fixture("ExternalNext-"+String(flat)+".app","new")
+    rejects("EXTERNAL_NO_APPROVAL_"+String(flat)){try InstallTransaction.commit(next,to:external,approved:nil,verify:{_ in})}
+    rejects("EXTERNAL_FAILED_VERIFY_ROLLBACK_"+String(flat)){try InstallTransaction.commit(next,to:external,approved:approval,verify:{_ in throw TestFailure()})}
+    expect(try marker(external)=="external" && InstallTransaction.existing(at:external,allowExternal:true)==approval,"EXTERNAL_ROLLBACK_INODE_AND_CONTENT_"+String(flat))
+    let data=root.appendingPathComponent("GameData-"+String(flat));try Data("keep-downloads".utf8).write(to:data)
+    let retry=try fixture("ExternalRetry-"+String(flat)+".app","new")
+    let backup=try InstallTransaction.commit(retry,to:external,approved:approval,verify:{_ in})
+    expect(try marker(external)=="new" && backup == nil,"EXTERNAL_REPLACED_DEFAULT_NO_BACKUP_"+String(flat))
+    expect(try String(contentsOf:data,encoding:.utf8)=="keep-downloads","EXTERNAL_DATA_UNTOUCHED_"+String(flat))
+    let optIn=try externalFixture("OptIn-"+String(flat)+".app",flat:flat)
+    let optInID=try InstallTransaction.existing(at:optIn,allowExternal:true)
+    let optInCandidate=try fixture("OptInNext-"+String(flat)+".app","opt-in")
+    let retained=try InstallTransaction.commit(optInCandidate,to:optIn,approved:optInID,verify:{_ in},preserveBackup:true)
+    expect(try retained.map{try marker($0)=="external"} == true,"EXTERNAL_OPT_IN_RETAINS_BACKUP_"+String(flat))
+
+}
+rejects("UNRELATED_FOLDER_NOT_OFFERED_REPLACE"){_ = try InstallTransaction.existing(at:foreign,allowExternal:true)}
+let stale=try externalFixture("ExternalStale.app");let oldID=try InstallTransaction.existing(at:stale,allowExternal:true)
+try fm.moveItem(at:stale,to:root.appendingPathComponent("ExternalMoved.app"));_ = try externalFixture("ExternalStale.app")
+let candidate=try fixture("ExternalStaleNext.app","new")
+rejects("EXTERNAL_STALE_APPROVAL_REJECTED"){try InstallTransaction.commit(candidate,to:stale,approved:oldID,verify:{_ in})}
+let externalLink=root.appendingPathComponent("ExternalLink.app");try fm.createSymbolicLink(at:externalLink,withDestinationURL:stale)
+rejects("EXTERNAL_LINK_REJECTED"){_ = try InstallTransaction.existing(at:externalLink,allowExternal:true)}
+
 func macho(_ name: String, boundary: UInt32 = 1024, dirtyPadding: Bool = false) throws -> URL {
     var d=Data(count:4096)
     let nameBytes=Data("/usr/lib/libSystem.B.dylib".utf8)+Data([0])

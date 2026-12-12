@@ -29,6 +29,12 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--inspect" {
     print("LOG_PHASE=" + log.update().rawValue)
     exit(0)
 }
+let festivalData = Data(#"{"a":{"track":{"sn":"first","tt":"First","an":"Artist A","dn":104,"au":"https://cdn2.unrealengine.com/a.jpg"}},"b":{"track":{"sn":"next","tt":"Next","an":"Artist B","dn":230,"au":"https://cdn2.unrealengine.com/b.jpg"}},"c":{"track":{"sn":"third","tt":"No art","an":"Artist C","au":"https://cdn2.unrealengine.com.example.org/track.jpg"}},"d":{"track":{"sn":"bad","tt":"bad\nlabel","an":"Artist D"}}}"#.utf8)
+let festivalRows = FortniteModeNames.festivalTracks(festivalData)!
+let festivalState = "LogPilgrimQuickplayStateMachine: Display: (Client -1)Entering Pilgrim Quickplay state EPilgrimQuickplayState::"
+let festivalWorld = "LogWorld: Bringing World /SparksLobby/Map/Sparks_EmptyLevel.Sparks_EmptyLevel up for play"
+let playingSong = "LogSparksMediaStreamer: [3e07] Playing song "
+let stoppingSong = "LogSparksMediaStreamer: [3e7b] Stopping song "
 if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--client" {
     let connection = DiscordRPC()
     do {
@@ -36,6 +42,13 @@ if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--client" {
         if CommandLine.arguments.last == "--handshake" { print("RPC_READY"); exit(0) }
         try connection.setActivity(pid: getpid(), activity: FortnitePresence.activity(phase: .lobby, started: Date(timeIntervalSince1970: 1_700_000_000)))
         print("RPC_ACTIVITY_ACK")
+        if CommandLine.arguments.last == "--festival" {
+            for (code,t) in [("first",1700000001),("next",1700000105)] {
+                let performance = FortnitePresence.Performance(track:festivalRows[code]!,started:Date(timeIntervalSince1970:Double(t)))
+                let card = FortnitePresence.activity(context:.init(phase:.match,performance:performance),started:.distantPast)
+                try connection.setActivity(pid:getpid(),activity:card)
+            }
+        }
         try connection.setActivity(pid: getpid(), activity: nil)
         print("RPC_CLEARED_ACK")
         exit(0)
@@ -285,3 +298,67 @@ try manager.createSymbolicLink(at:symlinkCache.appendingPathComponent("names-v1.
 require(FortniteModeNames(cacheDirectory:symlinkCache,networkEnabled:false).experienceTitle("experience_future_987") == nil,"cache symlinks are not followed")
 print("DISCORD_DYNAMIC_MODE_METADATA=PASS")
 print("DISCORD_STATE_TESTS=PASS")
+
+do {
+    let content = temporary.appendingPathComponent("festival.log")
+    try Data().write(to:content)
+    let writer = try FileHandle(forWritingTo:content)
+    defer { try? writer.close() }
+    var catalog = festivalRows
+    let reader = FortnitePresenceLog(started:started,logURL:content,festivalTrack:{id in id.flatMap {catalog[$0]}})
+    func add(_ body:String, _ offset:TimeInterval = 0) throws {
+        try writer.write(contentsOf:Data((line(body,at:started.addingTimeInterval(offset)) + "\n").utf8))
+        _ = reader.update()
+    }
+    func card() -> [String:Any] { FortnitePresence.activity(context:reader.context,started:started) }
+    require(catalog.count == 3 && catalog["third"]?.cover == nil && catalog["bad"] == nil,"festival catalog validation")
+    let long = FortnitePresence.Track(title:String(repeating:"🎶",count:60),artist:"Artist",cover:nil,seconds:nil)
+    require(long.caption.utf8.count <= 128 && long.caption.hasSuffix("…"),"festival caption boundaries")
+    try add("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play")
+    try add(playingSong+"first")
+    require(reader.context.performance == nil,"lobby music is not Festival gameplay")
+    try add("LogLoad: LoadMap: /SparksLobby/Map/Sparks_EmptyLevel")
+    try add(festivalWorld)
+    try add(festivalState+"Pregame")
+    try add(playingSong+"first")
+    require(reader.phase == .match && reader.inFestival && reader.context.performance == nil,"Festival singular Map and no preview")
+    try add(festivalState+"SongGameplay",1)
+    try add("LogPilgrimMusicBattle: Client -1 received song to play: first - PilgrimSongMetadata_42",1)
+    try add("LogSparksMediaStreamer: [3cb6] Preparing song next",1)
+    require(reader.context.performance == nil,"preload does not publish a song")
+    try add("LogSparksSongPlayerPlayCoordinator: [3c6b] (Client -1): Starting to play song at time: 62.68",2)
+    let original = reader.context.performance
+    require(original?.track == catalog["first"],"coordinator starts only confirmed performance")
+    try add(playingSong+"first with VUID PRIVATE_TEST_VALUE",3)
+    require(reader.context.performance == original,"redundant playback does not reset the clock")
+    try add(playingSong+"next",6)
+    try add(stoppingSong+"first, from state ESparksStreamerStatus::Streaming",7)
+    require(card()["state"] as? String == "Next by Artist B" && card()["details"] as? String == "Playing Festival","new song replaces old song")
+    require((card()["assets"] as? [String:String])?["large_image"] == "https://cdn2.unrealengine.com/b.jpg","correct track artwork")
+    require(abs(reader.context.performance!.started.timeIntervalSince(original!.started) - 4) < 0.01,"timestamps track playback, not session")
+    try add(stoppingSong+"next, from state ESparksStreamerStatus::Streaming",8)
+    require(reader.context.performance == nil,"matching stop clears the song")
+    try add(playingSong+"first",9)
+    require(reader.context.performance!.started > original!.started,"explicit replay resets the timer")
+    try add(playingSong+"missing",10)
+    require(reader.context.performance == nil && !String(describing:card()).contains("missing"),"unknown song clears art and keeps raw ID local")
+    catalog["missing"] = catalog["third"]
+    _ = reader.update()
+    require(card()["state"] as? String == "No art by Artist C" && (card()["assets"] as? [String:String])?["large_image"] == FortnitePresence.artworkURL,"late lookup and native fallback image")
+    try add(festivalState+"Results",11)
+    require(reader.context.performance == nil,"results clear the song")
+    try add("LogPilgrimMusicBattle: Client -1 received song to play: next - PilgrimSongMetadata_12",12)
+    require(reader.context.performance == nil,"next song waits for gameplay")
+    try add(festivalState+"SongGameplay",12)
+    try add("LogSparksSongPlayerPlayCoordinator: [3c6b] (Client -1): Starting to play song at time: 330.40",13)
+    require(reader.context.performance?.track == catalog["next"],"song identified before state transition")
+    try add(playingSong+"next",13)
+    try add("LogLoad: LoadMap: /Game/Maps/Frontend",14)
+    require(!reader.inFestival && reader.context.performance == nil,"travel ends Festival")
+    try add("LogWorld: Bringing World /Game/Maps/Frontend.Frontend up for play",15)
+    require(card()["state"] as? String == "In Lobby","lobby restored without a stale song")
+    try festivalData.write(to:temporary.appendingPathComponent("festival-v1.json"))
+    let offline = FortniteModeNames(cacheDirectory:temporary,networkEnabled:false)
+    require(offline.festivalTrack("first") == catalog["first"],"offline festival catalog")
+    print("FESTIVAL_ACTIVITY_TESTS=PASS")
+}

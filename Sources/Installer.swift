@@ -21,6 +21,7 @@ struct Installation {
     let signature: CommandResult
     let platforms: [String]
     var experimental = false
+    var backup:URL?
 }
 
 enum Installer {
@@ -60,7 +61,7 @@ enum Installer {
         }
     }
 
-    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, register: Bool = true, allowUntested: Bool = false, optionalDylibs:[OptionalDylib] = [], progress: (String) -> Void) throws -> Installation {
+    static func extract(_ input: URL, to out: URL, patch: Bool = false, replacement: InstallIdentity? = nil, register: Bool = true, allowUntested: Bool = false, optionalDylibs:[OptionalDylib] = [], keepPreviousApp:Bool = FnMacOptions.keepPreviousApp, progress: (String) -> Void) throws -> Installation {
         try OptionalDylibs.validateSelection(optionalDylibs)
         guard input.isFileURL, input.pathExtension.lowercased() == "ipa",
               try input.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
@@ -173,12 +174,13 @@ enum Installer {
             try fm.moveItem(at: bundle, to: stagedApp)
         }
         var finalApp: URL
+        var backup:URL?
         if patch {
             finalApp = out.appendingPathComponent("Fortnite.app", isDirectory:true)
-            try InstallTransaction.commit(stagedApp,to:finalApp,approved:replacement) { target in
+            backup = try InstallTransaction.commit(stagedApp,to:finalApp,approved:replacement,verify: { target in
                 let check = try command("/usr/bin/codesign",["--verify","--deep","--strict",target.path],log:scratch.appendingPathComponent("installed-signature.log"))
                 guard check.status == 0 else { throw InstallError(message:"The installed copy failed verification. " + check.log) }
-            }
+            },preserveBackup:keepPreviousApp)
         } else {
             var suffix = 1
             let stem = stagedApp.deletingPathExtension().lastPathComponent
@@ -196,7 +198,7 @@ enum Installer {
         if patch && register { LSRegisterURL(finalApp as CFURL, true) }
         return Installation(app: finalApp, launcher: nil, folder: out, signature: signature,
                             platforms: patch ? ["MacOSX"] : (info["CFBundleSupportedPlatforms"] as? [String] ?? []),
-                            experimental: validation?.tested == false)
+                            experimental: validation?.tested == false,backup:backup)
     }
 
     static func makeSingleApp(from game: URL, in folder: URL, scratch: URL) throws -> URL {
@@ -458,7 +460,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.1.3 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.1.4 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -869,19 +871,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
 
     func start(_ file: URL) -> Bool {
         guard !busy else { return false }
+        launcher.canReplace=false;replacementAction=nil
         let optionalDylibs = launcher.page == .archive && downloaded == nil ? launcher.optionalDylibs : []
         if downloaded == nil {launcher.fromCatalog=false;launcher.packageName=file.deletingPathExtension().lastPathComponent.replacingOccurrences(of:"_",with:" ")}
         let replacement: InstallIdentity?
         do {
             let target = outputURL.appendingPathComponent("Fortnite.app",isDirectory:true)
-            replacement = try InstallTransaction.existing(at:target)
+            replacement = try InstallTransaction.existing(at:target,allowExternal:true)
             if replacement != nil {
                 try InstallTransaction.ensureClosed(target)
                 busy=true;setBusyControls(true)
-                launcher.transferScene = .replace;launcher.hasProgress=true
-                launcher.transferMessage="Fortnite is already installed at "+target.path+". Replace this copy? Game downloads and preferences are kept. You may need to sign in again."
+                launcher.transferScene = replacement?.external == true ? .failed : .replace;launcher.hasProgress=true
+                launcher.canReplace = replacement?.external == true
+                launcher.transferMessage = replacement?.external == true
+                    ? "Fortnite.app already exists here but is not a FnMacInstaller installation. Replace it or choose another output folder. Game data folders will not be deleted."
+                    : "Fortnite is already installed at "+target.path+". Replace this copy? Game downloads and preferences are kept. You may need to sign in again."
                 replacementAction={ [weak self] in
-                    guard let self else{return};self.replacementAction=nil
+                    guard let self else{return};self.replacementAction=nil;self.launcher.canReplace=false
                     self.performInstall(file,replacement:replacement,optionalDylibs:optionalDylibs)
                 }
                 return true
@@ -925,13 +931,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
         }
     }
     func showTransferError(_ message:String) {
-        launcher.transferMessage=message;launcher.transferScene = .failed;launcher.hasProgress=true
+        launcher.canReplace=false;launcher.transferMessage=message;launcher.transferScene = .failed;launcher.hasProgress=true
     }
     func finished(_ install: Installation) {
         status.stringValue = "Installed: " + install.app.lastPathComponent
         resultURL=install.app
+        if let backup=install.backup {repairBackupURL=backup;syncProfilesPanel()}
         launcher.transferScene = .complete;launcher.hasProgress=true
-        launcher.transferMessage="Saved to "+install.app.path+(install.experimental ? "\nExperimental build: compatibility has not been validated." : "")
+        launcher.transferMessage="Saved to "+install.app.path+(install.backup.map{"\nPrevious app backed up at "+$0.path} ?? "")+(install.experimental ? "\nExperimental build: compatibility has not been validated." : "")
     }
 
     func alert(_ title: String, _ message: String) {

@@ -16,6 +16,12 @@ func sign(_ app:URL)throws{try ReleaseUpdater.command("/usr/bin/codesign",["--fo
 func setBuild(_ app:URL,_ value:Int)throws{let p=app.appendingPathComponent("Contents/Info.plist");var d=try ReleaseUpdater.plist(p);d["CFBundleVersion"]=String(value);d["CFBundleShortVersionString"]="1.5.1";try PropertyListSerialization.data(fromPropertyList:d,format:.xml,options:0).write(to:p);try sign(app)}
 func zip(_ directory:URL,_ name:String)throws->Data{let out=temp.appendingPathComponent(name);try ReleaseUpdater.command("/usr/bin/ditto",["-c","-k","--keepParent",directory.path,out.path]);return try Data(contentsOf:out)}
 func payload(_ data:Data,_ name:String)->UpdatePayload{UpdatePayload(name:name,size:data.count,sha256:ReleaseUpdater.hash(data))}
+var privacy:[String:Any]=[:];ReleaseUpdater.prepareGamePrivacy(&privacy)
+expect((privacy["NSMicrophoneUsageDescription"] as? String)?.isEmpty == false,"MICROPHONE_DECLARATION_ADDED")
+privacy["NSMicrophoneUsageDescription"]="Existing app wording";ReleaseUpdater.prepareGamePrivacy(&privacy)
+expect(privacy["NSMicrophoneUsageDescription"] as? String == "Existing app wording","EXISTING_MICROPHONE_DECLARATION_PRESERVED")
+privacy["NSMicrophoneUsageDescription"]="  ";ReleaseUpdater.prepareGamePrivacy(&privacy)
+expect(privacy["NSMicrophoneUsageDescription"] as? String != "  ","EMPTY_MICROPHONE_DECLARATION_REPAIRED")
 let candidate=temp.appendingPathComponent("Candidate/FnMacInstaller.app");try copy(source,candidate);try setBuild(candidate,nextBuild)
 let installerBytes=try zip(candidate,"Installer.zip"),installerPayload=payload(installerBytes,"FnMacInstaller-1.5.1.zip")
 let compatibility=temp.appendingPathComponent("FnMacCompatibility");try fm.createDirectory(at:compatibility,withIntermediateDirectories:true)
@@ -112,6 +118,7 @@ let hotfixGame=try Data(contentsOf:hotfix.appendingPathComponent("Contents/Resou
 expect(ReleaseUpdater.build(hotfix)==nextBuild && hotfixGame==hotfixBefore,"HOTFIX_COMPATIBILITY_UPDATE_PRESERVES_GAME")
 let gameRollback=temp.appendingPathComponent("GameRollback/Fortnite.app");try copy(game,gameRollback)
 try ReleaseUpdater.applyCompatibility(compatibilityBytes,expected:compatibilityPayload,manifest:verified,to:game)
+expect((try ReleaseUpdater.plist(game.appendingPathComponent("Contents/Info.plist")))["NSMicrophoneUsageDescription"] as? String != nil,"RUNTIME_UPDATE_MICROPHONE_DECLARATION_PRESENT")
 let preservedGame=try Data(contentsOf:game.appendingPathComponent("Contents/Resources/Fortnite.app/Probe"))
 expect(ReleaseUpdater.build(game)==nextBuild && preservedGame==originalGame,"COMPATIBILITY_UPDATE_PRESERVES_GAME")
 rejects("COMPATIBILITY_INJECTED_FAILURE"){try ReleaseUpdater.applyCompatibility(compatibilityBytes,expected:compatibilityPayload,manifest:verified,to:gameRollback,fault:{throw InjectedFailure()})}

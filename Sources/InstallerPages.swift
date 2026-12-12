@@ -214,7 +214,7 @@ extension AppDelegate {
         launcher.approve={ [weak self] in self?.replacementAction?() }
         launcher.dismissTransfer={ [weak self] in
             guard let self else{return}
-            if self.launcher.transferScene == .replace {self.replacementAction=nil;self.downloaded?.cleanup();self.downloaded=nil;self.busy=false;self.setBusyControls(false)}
+            if self.replacementAction != nil {self.launcher.canReplace=false;self.replacementAction=nil;self.downloaded?.cleanup();self.downloaded=nil;self.busy=false;self.setBusyControls(false)}
             self.resultURL=nil;self.clearProgress()
         }
         launcher.openResult={ [weak self] in
@@ -632,6 +632,25 @@ extension AppDelegate {
         launcher.dismissTransfer()
         guard !busy,replacementAction==nil,!launcher.hasProgress,FileManager.default.fileExists(atPath:contents.path) else{return false}
         print("PASS: existing install requires explicit confirmation; cancelling returns without replacing files")
+        do {
+            try FileManager.default.createDirectory(at:contents.appendingPathComponent("MacOS"),withIntermediateDirectories:true)
+            try Data("fixture".utf8).write(to:contents.appendingPathComponent("MacOS/Game"))
+            try PropertyListSerialization.data(fromPropertyList:["CFBundleIdentifier":"com.epicgames.FortniteGame","CFBundleExecutable":"Game"],format:.xml,options:0).write(to:contents.appendingPathComponent("Info.plist"))
+        } catch{return false}
+        guard start(mock),launcher.transferScene == .failed,launcher.canReplace,replacementAction != nil,
+              launcher.transferMessage.contains("Replace it or choose another output folder.") else{return false}
+        if let n=CommandLine.arguments.firstIndex(of:"--save-replace"),CommandLine.arguments.indices.contains(n+1) {
+            RunLoop.main.run(until:Date(timeIntervalSinceNow:0.3));frameView.layoutSubtreeIfNeeded()
+            guard let rep=frameView.bitmapImageRepForCachingDisplay(in:frameView.bounds) else{return false}
+            frameView.cacheDisplay(in:frameView.bounds,to:rep)
+            do {try rep.representation(using:.png,properties:[:])?.write(to:URL(fileURLWithPath:CommandLine.arguments[n+1]))} catch{return false}
+        }
+        launcher.dismissTransfer()
+        guard !busy,!launcher.canReplace,replacementAction==nil,!launcher.hasProgress else{return false}
+        showTransferError("Unrelated failure")
+        guard !launcher.canReplace else{return false};launcher.dismissTransfer()
+        print("PASS: external Fortnite offers Replace beside Back; Back clears approval and preserves app; unrelated errors have no Replace")
+
         print("PASS: title icon; click opens dedicated transfer page; install, completion and Done; simulated input, no network/install")
         print("PASS: shared full-window backdrop; scaled build-notes header toggles, left/center/right hit targets")
         print("PASS: three peer tabs; enlarged native fonts/layout at compact and default sizes; hosting coordinates stay 1:1")

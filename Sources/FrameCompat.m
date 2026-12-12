@@ -6,6 +6,7 @@
 #import "PointerCompat.h"
 #import "TitleBarCompat.h"
 #include <stdatomic.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -83,9 +84,124 @@ static void displayLog(NSString *message) {
 @implementation FnMacDrawableState
 @end
 static char DrawableStateKey;
+static BOOL renderViewLocated;
+static NSUInteger rendererStartupAttempts;
+static char AspectPendingKey;
+static void preserveDrawableAspect(id view) {
+    id layer=((id(*)(id,SEL))objc_msgSend)(view,sel_registerName("layer"));
+    Class metal=NSClassFromString(@"CAMetalLayer");
+    if(!metal || ![layer isKindOfClass:metal])return;
+    CALayer *surface=layer;
+    CGColorRef black=CGColorGetConstantColor(kCGColorBlack);
+    BOOL gravityChanged=![surface.contentsGravity isEqualToString:kCAGravityResizeAspect];
+    BOOL backgroundChanged=!surface.backgroundColor || !CGColorEqualToColor(surface.backgroundColor,black);
+    if(!gravityChanged && !backgroundChanged)return;
+    [CATransaction begin];[CATransaction setDisableActions:YES];
+    if(gravityChanged)surface.contentsGravity=kCAGravityResizeAspect;
+    if(backgroundChanged)surface.backgroundColor=black;
+    [CATransaction commit];
+    CGSize drawable=((CGSize(*)(id,SEL))objc_msgSend)(layer,sel_registerName("drawableSize"));
+    displayLog([NSString stringWithFormat:@"aspect fit: surface %.0fx%.0f drawable %.0fx%.0f",surface.bounds.size.width,surface.bounds.size.height,drawable.width,drawable.height]);
+}
+static void (*originalRenderDimensions)(id,SEL,unsigned int,unsigned int);
+static void renderDimensions(id view,SEL cmd,unsigned int width,unsigned int height) {
+    originalRenderDimensions(view,cmd,width,height);
+    if(NSThread.isMainThread) {preserveDrawableAspect(view);return;}
+    @synchronized(view) {
+        if(objc_getAssociatedObject(view,&AspectPendingKey))return;
+        objc_setAssociatedObject(view,&AspectPendingKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    __weak id weakView=view;
+    dispatch_async(dispatch_get_main_queue(),^{
+        id live=weakView;if(!live)return;
+        @synchronized(live){objc_setAssociatedObject(live,&AspectPendingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+        preserveDrawableAspect(live);
+    });
+}
+static void installDrawableAspectAdapter(void) {
+    if(originalRenderDimensions)return;
+    Class cls=NSClassFromString(@"FIOSView");SEL selector=sel_registerName("UpdateRenderWidth:andHeight:");
+    Method method=class_getInstanceMethod(cls,selector);if(!method || method_getNumberOfArguments(method)!=4)return;
+    char result[16]={0},width[16]={0},height[16]={0};method_getReturnType(method,result,sizeof(result));method_getArgumentType(method,2,width,sizeof(width));method_getArgumentType(method,3,height,sizeof(height));
+    if(result[0]!='v' || width[0]!='I' || height[0]!='I')return;
+    originalRenderDimensions=(void(*)(id,SEL,unsigned int,unsigned int))method_getImplementation(method);
+    if(!class_addMethod(cls,selector,(IMP)renderDimensions,method_getTypeEncoding(method)))method_setImplementation(method,(IMP)renderDimensions);
+}
+
+static BOOL aspectFitRect(id view,CGRect *bounds,CGRect *fit) {
+    Class cls=NSClassFromString(@"FIOSView");
+    if(!cls || ![view isKindOfClass:cls] || ![view respondsToSelector:sel_registerName("bounds")] || ![view respondsToSelector:sel_registerName("layer")])return NO;
+    id layer=((id(*)(id,SEL))objc_msgSend)(view,sel_registerName("layer"));
+    Class metal=NSClassFromString(@"CAMetalLayer");
+    if(!metal || ![layer isKindOfClass:metal] || ![((CALayer*)layer).contentsGravity isEqualToString:kCAGravityResizeAspect])return NO;
+    CGRect b=((CGRect(*)(id,SEL))objc_msgSend)(view,sel_registerName("bounds"));
+    CGSize d=((CGSize(*)(id,SEL))objc_msgSend)(layer,sel_registerName("drawableSize"));
+    if(!isfinite(b.size.width) || !isfinite(b.size.height) || !isfinite(d.width) || !isfinite(d.height) || b.size.width<=0 || b.size.height<=0 || d.width<=0 || d.height<=0)return NO;
+    CGFloat scale=MIN(b.size.width/d.width,b.size.height/d.height);
+    CGRect area=CGRectMake(b.origin.x+(b.size.width-d.width*scale)/2,b.origin.y+(b.size.height-d.height*scale)/2,d.width*scale,d.height*scale);
+    if(fabs(area.size.width-b.size.width)<0.5 && fabs(area.size.height-b.size.height)<0.5)return NO;
+    *bounds=b;*fit=area;return YES;
+}
+static atomic_flag inputAspectLogged=ATOMIC_FLAG_INIT;
+static CGPoint mapAspectPoint(CGPoint point,id view) {
+    CGRect bounds,fit;if(!aspectFitRect(view,&bounds,&fit))return point;
+    if(!atomic_flag_test_and_set_explicit(&inputAspectLogged,memory_order_relaxed))displayLog(@"Aspect-fit input coordinates enabled for the game render view.");
+    return CGPointMake(bounds.origin.x+(point.x-fit.origin.x)*bounds.size.width/fit.size.width,
+                       bounds.origin.y+(point.y-fit.origin.y)*bounds.size.height/fit.size.height);
+}
+static CGPoint (*originalTouchLocation)(id,SEL,id),(*originalPreviousTouchLocation)(id,SEL,id);
+static BOOL (*originalRenderPointInside)(id,SEL,CGPoint,id);
+static _Thread_local NSUInteger touchMappingDepth;
+static CGPoint mappedTouchLocation(id touch,SEL cmd,id view) {
+    BOOL nested=touchMappingDepth++>0;CGPoint point=originalTouchLocation(touch,cmd,view);touchMappingDepth--;
+    return nested ? point:mapAspectPoint(point,view);
+}
+static CGPoint mappedPreviousTouchLocation(id touch,SEL cmd,id view) {
+    BOOL nested=touchMappingDepth++>0;CGPoint point=originalPreviousTouchLocation(touch,cmd,view);touchMappingDepth--;
+    return nested ? point:mapAspectPoint(point,view);
+}
+static BOOL renderPointInside(id view,SEL cmd,CGPoint point,id event) {
+    CGRect bounds,fit;if(aspectFitRect(view,&bounds,&fit) && !CGRectContainsPoint(fit,point))return NO;
+    return originalRenderPointInside(view,cmd,point,event);
+}
+static void installAspectInputAdapter(void) {
+    Class touch=NSClassFromString(@"UITouch");
+    for(NSUInteger i=0;i<2;i++) {
+        if(i==0 ? originalTouchLocation!=NULL:originalPreviousTouchLocation!=NULL)continue;
+        SEL selector=sel_registerName(i==0 ? "locationInView:":"previousLocationInView:");
+        Method method=class_getInstanceMethod(touch,selector);if(!method || method_getNumberOfArguments(method)!=3)continue;
+        char type[64]={0};method_getReturnType(method,type,sizeof(type));if(strncmp(type,"{CGPoint=",9))continue;
+        IMP replacement=i==0 ? (IMP)mappedTouchLocation:(IMP)mappedPreviousTouchLocation;
+        if(i==0)originalTouchLocation=(CGPoint(*)(id,SEL,id))method_getImplementation(method);
+        else originalPreviousTouchLocation=(CGPoint(*)(id,SEL,id))method_getImplementation(method);
+        if(!class_addMethod(touch,selector,replacement,method_getTypeEncoding(method)))method_setImplementation(method,replacement);
+    }
+    if(originalRenderPointInside)return;
+    Class view=NSClassFromString(@"FIOSView");SEL selector=sel_registerName("pointInside:withEvent:");
+    Method method=class_getInstanceMethod(view,selector);if(!method || method_getNumberOfArguments(method)!=4)return;
+    char type[16]={0};method_getReturnType(method,type,sizeof(type));if(type[0]!='B' && type[0]!='c')return;
+    originalRenderPointInside=(BOOL(*)(id,SEL,CGPoint,id))method_getImplementation(method);
+    if(!class_addMethod(view,selector,(IMP)renderPointInside,method_getTypeEncoding(method)))method_setImplementation(method,(IMP)renderPointInside);
+}
 static const void *WindowConfigured = &WindowConfigured;
 static const void *WindowTitleBarLogged = &WindowTitleBarLogged;
-
+static char WindowTransitionKey;
+static BOOL gameWindow(NSWindow *window) {
+    return [window isKindOfClass:NSWindow.class] && ![window isKindOfClass:NSPanel.class] && window.isVisible &&
+        window.contentView && window.contentView.bounds.size.width>=300 && window.contentView.bounds.size.height>=250 &&
+        window.level==NSNormalWindowLevel && window.alphaValue>0.5 && !window.ignoresMouseEvents;
+}
+static BOOL windowTransitioning(NSWindow *window) {
+    NSNumber *until=objc_getAssociatedObject(window,&WindowTransitionKey);
+    return until && until.doubleValue>NSDate.timeIntervalSinceReferenceDate;
+}
+static BOOL usesScreenGeometry(NSWindow *window) {
+    if(window.styleMask & NSWindowStyleMaskFullScreen)return YES;
+    NSRect screen=(window.screen ?: NSScreen.mainScreen).frame,frame=window.frame;
+    return screen.size.width>0 && screen.size.height>0 &&
+        fabs(frame.origin.x-screen.origin.x)<=1 && fabs(frame.origin.y-screen.origin.y)<=1 &&
+        fabs(frame.size.width-screen.size.width)<=1 && fabs(frame.size.height-screen.size.height)<=1;
+}
 static void requestLandscape(void) {
     Class appClass=NSClassFromString(@"UIApplication");
     if (!appClass) return;
@@ -117,10 +233,12 @@ static void refreshRenderView(id view, NSUInteger depth, BOOL forceRefresh) {
     Class renderClass=NSClassFromString(@"FIOSView");
     SEL force=sel_registerName("forceLayoutSubviews");
     if(renderClass && [view isKindOfClass:renderClass] && [view respondsToSelector:force]) {
+        renderViewLocated=YES;
         Method method=class_getInstanceMethod([view class],force);
         char result[16]={0};method_getReturnType(method,result,sizeof(result));
         if(method_getNumberOfArguments(method)==2 && result[0]=='v') {
             CGRect bounds=((CGRect(*)(id,SEL))objc_msgSend)(view,sel_registerName("bounds"));
+            preserveDrawableAspect(view);
             id layer=((id(*)(id,SEL))objc_msgSend)(view,sel_registerName("layer"));
             SEL scaleSelector=sel_registerName("contentsScale"),drawableSelector=sel_registerName("drawableSize");
             CGFloat scale=[layer respondsToSelector:scaleSelector] ? ((CGFloat(*)(id,SEL))objc_msgSend)(layer,scaleSelector) : 1;
@@ -150,7 +268,7 @@ static void refreshRenderView(id view, NSUInteger depth, BOOL forceRefresh) {
     if([view respondsToSelector:children])for(id child in ((id(*)(id,SEL))objc_msgSend)(view,children))refreshRenderView(child,depth+1,forceRefresh);
 }
 static void refreshSceneDrawables(BOOL forceRefresh) {
-    installOrientationAdapter();
+    installOrientationAdapter();installDrawableAspectAdapter();installAspectInputAdapter();
     Class cls = NSClassFromString(@"UIApplication");
     if (!cls) return;
     id app=((id(*)(id,SEL))objc_msgSend)(cls,sel_registerName("sharedApplication"));
@@ -161,17 +279,46 @@ static void refreshSceneDrawables(BOOL forceRefresh) {
         if([scene respondsToSelector:windows])for(id window in ((id(*)(id,SEL))objc_msgSend)(scene,windows)) refreshRenderView(window,0,forceRefresh);
     }
 }
-static NSUInteger resizeGeneration = 0;
+static dispatch_source_t resizeTimer;
 static BOOL pendingDrawableForce;
+static BOOL finishDrawableTransition;
+static BOOL deferredDrawableRefresh;
+static __weak NSWindow *transitioningSurface;
+static CFTimeInterval surfaceDeadline;
+static BOOL shouldDeferDrawableRefresh(void) {
+    if(!renderViewLocated)return NO;
+    if(transitioningSurface && CACurrentMediaTime()<surfaceDeadline)return YES;
+    if(NSApp.active)return NO;
+    BOOL found=NO;
+    for(NSWindow *window in NSApp.windows) {
+        if(!gameWindow(window))continue;
+        if(!(window.styleMask & NSWindowStyleMaskFullScreen) || (window.occlusionState & NSWindowOcclusionStateVisible))return NO;
+        found=YES;
+    }
+    return found;
+}
 static void scheduleDrawableRefresh(BOOL forceRefresh) {
-    pendingDrawableForce=pendingDrawableForce || forceRefresh;
-    NSUInteger generation=++resizeGeneration;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if(generation==resizeGeneration) {
-            BOOL force=pendingDrawableForce;pendingDrawableForce=NO;
+    pendingDrawableForce |= forceRefresh;
+    if(!resizeTimer) {
+        resizeTimer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+        dispatch_source_set_event_handler(resizeTimer,^{
+            finishDrawableTransition=NO;
+            deferredDrawableRefresh=shouldDeferDrawableRefresh();
+            if(deferredDrawableRefresh)return;
+            BOOL force=pendingDrawableForce;
+            pendingDrawableForce=NO;
             refreshSceneDrawables(force);
-        }
-    });
+        });
+        dispatch_activate(resizeTimer);
+    }
+    dispatch_time_t when=finishDrawableTransition ? DISPATCH_TIME_NOW:dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC);
+    dispatch_source_set_timer(resizeTimer,when,DISPATCH_TIME_FOREVER,NSEC_PER_MSEC);
+}
+static void resumeDrawableRefresh(void) {
+    if(!deferredDrawableRefresh || shouldDeferDrawableRefresh())return;
+    deferredDrawableRefresh=NO;
+    finishDrawableTransition=YES;
+    scheduleDrawableRefresh(NO);
 }
 static void configureApplicationMenu(void) {
     NSMenuItem *applicationItem=NSApp.mainMenu.itemArray.firstObject;
@@ -282,11 +429,15 @@ static void installFocusCompatibility(void) {
 }
 
 static void configureWindows(void) {
+    installDrawableAspectAdapter();installAspectInputAdapter();
+    if(!renderViewLocated && rendererStartupAttempts<20) {
+        rendererStartupAttempts++;scheduleDrawableRefresh(NO);
+        if(rendererStartupAttempts==3)displayLog([NSString stringWithFormat:@"renderer discovery: application=%@ renderer=%@",NSClassFromString(@"UIApplication")?@"present":@"pending",NSClassFromString(@"FIOSView")?@"present":@"pending"]);
+    }
     installFocusCompatibility();
     configureApplicationMenu();
     for (NSWindow *window in [NSApplication sharedApplication].windows) {
-        if ([window isKindOfClass:NSPanel.class] || !window.isVisible || window.contentView==nil) continue;
-        if (window.contentView.bounds.size.width<300 || window.contentView.bounds.size.height<250) continue;
+        if (!gameWindow(window) || windowTransitioning(window)) continue;
         NSString *titleBarSource = nil;
         BOOL titleBar = titleBarVisible(&titleBarSource);
         BOOL chromeChanged = FnMacConfigureTitleBar(window,titleBar);
@@ -314,22 +465,70 @@ static void configureWindows(void) {
         if(objc_getAssociatedObject(window,WindowConfigured))continue;
         objc_setAssociatedObject(window,WindowConfigured,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSRect screen=(window.screen ?: NSScreen.mainScreen).visibleFrame;
-        CGFloat width=MIN(1280.0,screen.size.width-60.0);
-        CGFloat height=MIN(800.0,screen.size.height-80.0);
-        window.contentMinSize=NSMakeSize(480,320);
-        window.resizeIncrements=NSMakeSize(1,1);
-        window.contentResizeIncrements=NSMakeSize(1,1);
-        // A valid smaller landscape window may already reflect the player's
-        // chosen size. Avoid expanding its drawable merely because it appeared.
-        NSSize size=window.contentView.bounds.size;
-        BOOL keep=size.width>size.height && size.width>=480 && size.height>=320 &&
-                  size.width<=width && size.height<=height;
-        if(!keep) [window setContentSize:NSMakeSize(width,height)];
-        if(!keep || !NSIntersectsRect(screen,window.frame)) [window center];
+        BOOL screenGeometry=usesScreenGeometry(window);
+        if(!screenGeometry && !NSIsEmptyRect(screen)) {
+            window.contentMinSize=NSMakeSize(480,320);
+            NSRect frame=window.frame;
+            if(!NSContainsRect(screen,frame)) {
+                NSRect fitted=[window constrainFrameRect:frame toScreen:window.screen ?: NSScreen.mainScreen];
+                if(!NSIntersectsRect(screen,fitted)) [window center];
+                else if(!NSEqualRects(frame,fitted)) [window setFrame:fitted display:YES];
+            }
+        }
         NSLog(@"FNDISPLAY content %.0fx%.0f; scale %.2f",window.contentView.bounds.size.width,
               window.contentView.bounds.size.height,window.backingScaleFactor);
         requestLandscape();
-        scheduleDrawableRefresh(NO);
+        scheduleDrawableRefresh(screenGeometry);
+    }
+}
+@protocol FnMacSceneRestrictions <NSObject>
+@property(nonatomic) BOOL allowsFullScreen;
+@end
+@protocol FnMacLaunchScene <NSObject>
+@property(nonatomic,readonly) id<FnMacSceneRestrictions> sizeRestrictions;
+@end
+static __weak id<FnMacLaunchScene> launchScene;
+static __weak id<FnMacSceneRestrictions> launchRestrictions;
+static BOOL initialSceneSeen;
+static id windowInteraction;
+static id windowMenu;
+static void finishWindowedLaunch(id scene) {
+    if(!scene || scene!=launchScene || !NSThread.isMainThread)return;
+    id<FnMacSceneRestrictions> limits=launchRestrictions;
+    launchScene=nil;launchRestrictions=nil;
+    if(windowInteraction)[NSEvent removeMonitor:windowInteraction];
+    if(windowMenu)[NSNotificationCenter.defaultCenter removeObserver:windowMenu];
+    windowInteraction=nil;windowMenu=nil;
+    if(limits && !limits.allowsFullScreen)limits.allowsFullScreen=YES;
+    displayLog(@"First scene: native fullscreen available");
+}
+static void beginWindowedLaunch(id<FnMacLaunchScene> scene) {
+    if(initialSceneSeen || ![scene respondsToSelector:@selector(sizeRestrictions)])return;
+    id<FnMacSceneRestrictions> limits=scene.sizeRestrictions;
+    if(![limits respondsToSelector:@selector(allowsFullScreen)] || ![limits respondsToSelector:@selector(setAllowsFullScreen:)])return;
+    initialSceneSeen=YES;
+    if(!limits.allowsFullScreen)return;
+    launchScene=scene;
+    launchRestrictions=limits;
+    limits.allowsFullScreen=NO;
+    windowInteraction=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown|NSEventMaskKeyDown|NSEventMaskRightMouseDown handler:^NSEvent *(NSEvent *event){
+        finishWindowedLaunch(launchScene);
+        return event;
+    }];
+    windowMenu=[NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note){
+        finishWindowedLaunch(launchScene);
+    }];
+    displayLog(@"First scene: windowed presentation");
+}
+static void observeWindowedLaunch(void) {
+    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    for(NSString *name in @[@"UISceneWillConnectNotification",@"UISceneDidDisconnectNotification"]) {
+        NSString *__unsafe_unretained *symbol=(NSString *__unsafe_unretained *)dlsym(RTLD_DEFAULT,name.UTF8String);
+        [center addObserverForName:symbol ? *symbol : name object:nil queue:nil usingBlock:^(NSNotification *note){
+            if(!NSThread.isMainThread)return;
+            if([name isEqualToString:@"UISceneWillConnectNotification"])beginWindowedLaunch(note.object);
+            else finishWindowedLaunch(note.object);
+        }];
     }
 }
 __attribute__((constructor)) static void loadFrameAdapter(void) {
@@ -337,12 +536,24 @@ __attribute__((constructor)) static void loadFrameAdapter(void) {
     legacyWindowRefresh=policy && (!strcmp(policy,"1.6.1") || !strcmp(policy,"1.6.2") || !strcmp(policy,"1.6.3") || !strcmp(policy,"1.6.4"));
     @autoreleasepool {
         NSProcessInfo.processInfo.processName = @"Fortnite";
+        observeWindowedLaunch();
         [NSUserDefaults.standardUserDefaults registerDefaults:@{@"fnmactweak.borderlessWindowEnabled": @NO}];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            NSWindow *window=note.object;
+            if(!gameWindow(window))return;
+            static dispatch_once_t firstPresentation;
+            dispatch_once(&firstPresentation,^{
+                displayLog([NSString stringWithFormat:@"First game window: fullscreen=%d", (window.styleMask & NSWindowStyleMaskFullScreen)!=0]);
+            });
+        }];
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-        installOrientationAdapter();
+        installOrientationAdapter();installDrawableAspectAdapter();installAspectInputAdapter();
         for(NSNotificationName name in @[NSApplicationDidBecomeActiveNotification,NSApplicationDidResignActiveNotification,NSApplicationDidHideNotification,NSApplicationDidUnhideNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){updateFocusActivity();}];
+        }
+        for(NSNotificationName name in @[NSWindowDidChangeOcclusionStateNotification,NSApplicationDidBecomeActiveNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){resumeDrawableRefresh();}];
         }
         NSNotificationCenter *workspace=NSWorkspace.sharedWorkspace.notificationCenter;
         for(NSNotificationName name in @[NSWorkspaceWillSleepNotification,NSWorkspaceSessionDidResignActiveNotification]) {
@@ -351,13 +562,31 @@ __attribute__((constructor)) static void loadFrameAdapter(void) {
         for(NSNotificationName name in @[NSWorkspaceDidWakeNotification,NSWorkspaceSessionDidBecomeActiveNotification]) {
             [workspace addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){focusInterrupted=NO;updateFocusActivity();}];
         }
+        for(NSNotificationName name in @[NSWindowWillEnterFullScreenNotification,NSWindowWillExitFullScreenNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+                NSWindow *window=note.object;
+                if(gameWindow(window)) {
+                    transitioningSurface=window;
+                    surfaceDeadline=CACurrentMediaTime()+1;
+                    objc_setAssociatedObject(window,&WindowTransitionKey,@(NSDate.timeIntervalSinceReferenceDate+10),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    displayLog([note.name isEqualToString:NSWindowWillEnterFullScreenNotification] ? @"Native fullscreen: entering" : @"Native fullscreen: exiting");
+                }
+            }];
+        }
         for(NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidEndLiveResizeNotification,
                 NSWindowDidChangeBackingPropertiesNotification, NSWindowDidEnterFullScreenNotification,
                 NSWindowDidExitFullScreenNotification]) {
             [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification *notification) {
                     NSWindow *window=notification.object;
-                    if([window isKindOfClass:NSWindow.class] && ![window isKindOfClass:NSPanel.class] && window.isVisible) {
+                    if(gameWindow(window)) {
+                        BOOL entered=[notification.name isEqualToString:NSWindowDidEnterFullScreenNotification];
+                        BOOL exited=[notification.name isEqualToString:NSWindowDidExitFullScreenNotification];
+                        if(entered || exited) {
+                            if(transitioningSurface==window)transitioningSurface=nil;
+                            finishDrawableTransition=YES;
+                            objc_setAssociatedObject(window,&WindowTransitionKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        }
                         // A real backing/fullscreen/final-live-resize transition may
                         // require a refresh even if UIKit reports the old geometry.
                         BOOL force=![notification.name isEqualToString:NSWindowDidResizeNotification];
@@ -366,6 +595,7 @@ __attribute__((constructor)) static void loadFrameAdapter(void) {
                 }];
         }
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
+            resumeDrawableRefresh();
             configureWindows();
         }];
         // Keep the unverified mouse experiment opt-in, not part of this public fix.

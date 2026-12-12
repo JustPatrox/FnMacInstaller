@@ -101,6 +101,7 @@ enum TransferScene {
 }
 final class LaunchModel:ObservableObject {
     @Published var transferScene:TransferScene = .downloading
+    @Published var canReplace=false
     @Published var transferMessage=""
     @Published var packageName=""
     @Published var fromCatalog=false
@@ -322,7 +323,9 @@ struct LaunchShell:View {
                 case .complete:
                     Button("Open Fortnite",action:model.openResult);Button("Open Folder",action:model.revealResult)
                     Button("Done",action:model.dismissTransfer).keyboardShortcut(.defaultAction)
-                case .failed,.cancelled:Button("Back",action:model.dismissTransfer)
+                case .failed,.cancelled:
+                    if model.canReplace {Button("Replace",action:model.approve).buttonStyle(.borderedProminent).tint(brand).accessibilityIdentifier("installer.transfer.replace")}
+                    Button("Back",action:model.dismissTransfer)
                 default:EmptyView()
                 }
             }.disabled(download && model.isCancelling).padding(.horizontal,ui(24)).padding(.vertical,ui(13))
