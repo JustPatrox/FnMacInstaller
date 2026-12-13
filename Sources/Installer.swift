@@ -468,12 +468,79 @@ enum Compatibility {
             try handle.close()
             guard let magic, [[0xcf,0xfa,0xed,0xfe],[0xca,0xfe,0xba,0xbe],[0xca,0xfe,0xba,0xbf]].contains(Array(magic)) else { continue }
             let binary = try Data(contentsOf:file,options:.alwaysMapped)
-            if extras.contains(where: { binary.range(of:Data($0.lastPathComponent.utf8)) != nil }) {
+            if extras.contains(where: { blocksRemoval(binary,$0.lastPathComponent) }) {
                 return
             }
         }
         guard !scanFailed else { throw fail("Could not check all library references.") }
         for extra in extras { try fm.removeItem(at:extra) }
+    }
+
+    static func machWord(_ data:Data,_ offset:Int,_ size:Int,big:Bool)->UInt64? {
+        guard offset>=0,size>0,size<=8,data.count>=size,offset<=data.count-size else {return nil}
+        var value:UInt64=0
+        for index in 0..<size {
+            value=value<<8|UInt64(data[data.startIndex+offset+(big ? index : size-1-index)])
+        }
+        return value
+    }
+
+    static func weakDylibNames(_ binary:Data)->[(range:Range<Int>,name:String)]? {
+        guard let magic=machWord(binary,0,4,big:true) else {return nil}
+        var slices=[(start:Int,size:Int)]()
+        if magic==0xcffaedfe {
+            slices=[(0,binary.count)]
+        } else if magic==0xcafebabe || magic==0xcafebabf {
+            let wide=magic==0xcafebabf
+            let stride=wide ? 32 : 20
+            guard let count=machWord(binary,4,4,big:true),count>0,count<=64 else {return nil}
+            for index in 0..<Int(count) {
+                let base=8+index*stride
+                guard let offset=machWord(binary,base+8,wide ? 8 : 4,big:true),
+                      let size=machWord(binary,base+(wide ? 16 : 12),wide ? 8 : 4,big:true),
+                      offset<=UInt64(binary.count),size<=UInt64(binary.count)-offset else {return nil}
+                slices.append((Int(offset),Int(size)))
+            }
+        } else {return nil}
+        var names=[(range:Range<Int>,name:String)]()
+        for slice in slices {
+            guard slice.size>=32,machWord(binary,slice.start,4,big:true)==0xcffaedfe,
+                  let ncmds=machWord(binary,slice.start+16,4,big:false),
+                  let sizeofcmds=machWord(binary,slice.start+20,4,big:false),
+                  sizeofcmds<=UInt64(slice.size-32) else {return nil}
+            var cursor=slice.start+32
+            let end=cursor+Int(sizeofcmds)
+            for _ in 0..<Int(ncmds) {
+                guard let cmd=machWord(binary,cursor,4,big:false),
+                      let cmdsize=machWord(binary,cursor+4,4,big:false),
+                      cmdsize>=8,cmdsize<=UInt64(end-cursor) else {return nil}
+                if cmd==0x80000018 {
+                    guard cmdsize>=24,let nameOffset=machWord(binary,cursor+8,4,big:false),
+                          nameOffset>=24,nameOffset<cmdsize else {return nil}
+                    let nameStart=binary.startIndex+cursor+Int(nameOffset)
+                    let commandEnd=binary.startIndex+cursor+Int(cmdsize)
+                    guard let terminator=binary[nameStart..<commandEnd].firstIndex(of:0),
+                          let name=String(data:binary.subdata(in:nameStart..<terminator),encoding:.utf8) else {return nil}
+                    names.append(((nameStart-binary.startIndex)..<(terminator-binary.startIndex),name))
+                }
+                cursor+=Int(cmdsize)
+            }
+        }
+        return names
+    }
+
+    static func blocksRemoval(_ binary:Data,_ name:String)->Bool {
+        let needle=Data(name.utf8)
+        var hits=[Range<Int>]()
+        var from=binary.startIndex
+        while from<binary.endIndex,let found=binary.range(of:needle,in:from..<binary.endIndex) {
+            hits.append((found.lowerBound-binary.startIndex)..<(found.upperBound-binary.startIndex))
+            from=found.lowerBound+1
+        }
+        guard !hits.isEmpty else {return false}
+        guard let weak=weakDylibNames(binary) else {return true}
+        let covered=weak.filter { $0.name.split(separator:"/",omittingEmptySubsequences:false).last.map(String.init)==name }.map(\.range)
+        return !hits.allSatisfy { hit in covered.contains { $0.lowerBound<=hit.lowerBound && hit.upperBound<=$0.upperBound } }
     }
 
     static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil, optionalDylibs:[OptionalDylib] = [], bypassFetcher:(URL,Int)throws->Data = {try ReleaseUpdater.download($0,limit:$1)}, progress:(String)->Void = {_ in}) throws {
@@ -488,7 +555,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.1.7 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.1.8 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }

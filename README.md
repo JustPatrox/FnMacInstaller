@@ -5,11 +5,17 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.7**, internal build **54**.
+Working version: **2.1.8**, internal build **55**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.8
+
+Version **2.1.8**, internal build **55**.
+
+- Stale base libraries referenced only by weak load commands are now removed, because the system skips missing weak dylibs. Strong references still stop the cleanup without changes.
 
 ## 2.1.7
 

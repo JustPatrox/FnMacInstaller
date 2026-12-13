@@ -102,6 +102,40 @@ baseReject("EXTRA_SYMLINK_REJECTED") {try Compatibility.installBypass(verified,i
 try fm.removeItem(at:stale)
 try fm.removeItem(at:unrelated)
 baseCheck(try Data(contentsOf:alias)==fixture,"BASE_INSTALLED_TO_LINKED_ALIAS")
+let staleName="FnMacBypass-V44.10.2.dylib"
+let machSource=testRoot.appendingPathComponent("reference.c")
+try Data("int reference_value(void) { return 3; }\n".utf8).write(to:machSource)
+func buildMachO(_ name:String,_ arguments:[String])throws->URL {
+    let output=testRoot.appendingPathComponent(name)
+    let result=try Installer.command("/usr/bin/xcrun",["clang","-dynamiclib","-mmacosx-version-min=13.1"]+arguments+[machSource.path,"-o",output.path],log:testRoot.appendingPathComponent(name+".log"))
+    guard result.status==0 else {throw InstallError(message:"Could not build \(name)")}
+    return output
+}
+let staleStub=try buildMachO("StaleStub.dylib",["-arch","arm64","-arch","x86_64","-install_name","@rpath/"+staleName])
+let weakThin=try buildMachO("WeakThin.dylib",["-arch","arm64","-Wl,-weak_library,"+staleStub.path])
+let weakFat=try buildMachO("WeakFat.dylib",["-arch","arm64","-arch","x86_64","-Wl,-weak_library,"+staleStub.path])
+let strongRef=try buildMachO("StrongRef.dylib",["-arch","arm64",staleStub.path])
+let weakThinData=try Data(contentsOf:weakThin),weakFatData=try Data(contentsOf:weakFat),strongData=try Data(contentsOf:strongRef)
+baseCheck(Compatibility.weakDylibNames(weakThinData)?.contains{$0.name=="@rpath/"+staleName}==true && Compatibility.weakDylibNames(weakFatData)?.filter{$0.name=="@rpath/"+staleName}.count==2,"WEAK_LOAD_COMMANDS_PARSED_THIN_AND_FAT")
+baseCheck(Compatibility.weakDylibNames(strongData)?.isEmpty==true && Compatibility.blocksRemoval(strongData,staleName) && !Compatibility.blocksRemoval(weakThinData,staleName) && !Compatibility.blocksRemoval(weakFatData,staleName),"STRONG_LOAD_COMMAND_BLOCKS")
+var truncatedWeak=weakThinData;AdapterLoader.put(0xffff_fff0,&truncatedWeak,20)
+baseCheck(Compatibility.weakDylibNames(truncatedWeak)==nil && Compatibility.blocksRemoval(truncatedWeak,staleName),"MALFORMED_WEAK_REFERENCE_BLOCKS")
+let weakApp=try fakeApp("WeakReference.app")
+let weakAlias=try oldBase(weakApp)
+let weakStale=weakAlias.deletingLastPathComponent().appendingPathComponent(staleName)
+try fixture.write(to:weakStale)
+for file in [weakThin,weakFat] { try fm.copyItem(at:file,to:weakAlias.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent)) }
+try Compatibility.installBypass(verified,into:weakApp)
+let weakAliasData=try Data(contentsOf:weakAlias)
+baseCheck(!fm.fileExists(atPath:weakStale.path) && weakAliasData==fixture,"WEAK_ONLY_STALE_LIBRARY_REMOVED")
+baseCheck(try Data(contentsOf:weakAlias.deletingLastPathComponent().appendingPathComponent("WeakThin.dylib"))==weakThinData && Data(contentsOf:weakAlias.deletingLastPathComponent().appendingPathComponent("WeakFat.dylib"))==weakFatData,"WEAK_REFERENCING_COMPONENTS_UNCHANGED")
+let strongApp=try fakeApp("StrongReference.app")
+let strongAlias=try oldBase(strongApp)
+let strongStale=strongAlias.deletingLastPathComponent().appendingPathComponent(staleName)
+try fixture.write(to:strongStale)
+for file in [weakThin,strongRef] { try fm.copyItem(at:file,to:strongAlias.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent)) }
+try Compatibility.installBypass(verified,into:strongApp)
+baseCheck(try Data(contentsOf:strongStale)==fixture && Data(contentsOf:strongAlias)==fixture,"STRONG_REFERENCE_PRESERVES_STALE_LIBRARY")
 baseCheck(!fm.fileExists(atPath:staged.appendingPathComponent("Frameworks/FnMacOptional").path),"BASE_INSTALL_DOES_NOT_CREATE_OPTIONAL_SELECTION")
 let entry=try OptionalDylibs.read(fixtureURL)
 let optional=try OptionalDylibs.install([entry],into:staged)
