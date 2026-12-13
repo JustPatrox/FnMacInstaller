@@ -17,8 +17,10 @@ prefix=source.split('if CommandLine.arguments.count == 2 && CommandLine.argument
 line=next(x for x in (root/'BUILD.sh').read_text().splitlines() if x.startswith('xcrun swiftc') and 'Sources/InstallerChrome.swift' in x)
 files=[str(root/x) for x in shlex.split(line) if x.startswith('Sources/') and x.endswith('.swift')]
 subprocess.run(['xcrun','swiftc','-Onone','-module-cache-path',str(work/'cache'),*files,str(work/'main.swift'),'-o',str(work/'BaseBypassProbe')],check=True)
-output=Path('/Users/zergeosystem/Documents/Codex/2026-12-06/busca-un-metodo-para-instalar-este/outputs/BaseBypass-2.1.1.noindex')
-output.mkdir(parents=True,exist_ok=True)
-shutil.copy2(work/'BaseBypassProbe',output/'BaseBypassProbe')
+import os
+if os.environ.get('BASE_BYPASS_OUTPUT'):
+    output=Path(os.environ['BASE_BYPASS_OUTPUT'])
+    output.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(work/'BaseBypassProbe',output/'BaseBypassProbe')
 subprocess.run([str(work/'BaseBypassProbe'),str(work)],check=True)
 PY
