@@ -468,8 +468,8 @@ enum Compatibility {
             try handle.close()
             guard let magic, [[0xcf,0xfa,0xed,0xfe],[0xca,0xfe,0xba,0xbe],[0xca,0xfe,0xba,0xbf]].contains(Array(magic)) else { continue }
             let binary = try Data(contentsOf:file,options:.alwaysMapped)
-            for extra in extras where binary.range(of:Data(extra.lastPathComponent.utf8)) != nil {
-                throw fail("Another component still references \(extra.lastPathComponent). The existing installation was not changed.")
+            if extras.contains(where: { binary.range(of:Data($0.lastPathComponent.utf8)) != nil }) {
+                return
             }
         }
         guard !scanFailed else { throw fail("Could not check all library references.") }
@@ -488,7 +488,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.1.6 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.1.7 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }

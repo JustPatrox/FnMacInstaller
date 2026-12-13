@@ -91,7 +91,11 @@ baseCheck(!fm.fileExists(atPath:stale.path) && !fm.fileExists(atPath:duplicate.p
 baseCheck(try Data(contentsOf:unrelated)==fixture,"UNRELATED_LIBRARY_PRESERVED")
 try fixture.write(to:stale)
 try (fixture+Data(stale.lastPathComponent.utf8)).write(to:unrelated)
-baseReject("REFERENCED_LIBRARY_PROTECTED") {try Compatibility.installBypass(verified,into:staged)}
+try Data("previous".utf8).write(to:alias)
+try Compatibility.installBypass(verified,into:staged)
+baseCheck(try Data(contentsOf:stale)==fixture,"REFERENCED_LIBRARY_PRESERVED")
+baseCheck(try Data(contentsOf:alias)==fixture,"REFERENCE_DOES_NOT_BLOCK_INSTALL")
+baseCheck(try Data(contentsOf:unrelated)==fixture+Data(stale.lastPathComponent.utf8),"REFERENCING_COMPONENT_UNCHANGED")
 try fm.removeItem(at:stale)
 try fm.createSymbolicLink(at:stale,withDestinationURL:unrelated)
 baseReject("EXTRA_SYMLINK_REJECTED") {try Compatibility.installBypass(verified,into:staged)}

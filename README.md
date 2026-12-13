@@ -5,11 +5,17 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.6**, internal build **53**.
+Working version: **2.1.7**, internal build **54**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.7
+
+Version **2.1.7**, internal build **54**.
+
+- Fixed a 2.1.6 installation and repair failure: a possible library reference now skips optional cleanup instead of canceling the operation. The installer preserves the potentially needed files.
 
 ## 2.1.6
 
