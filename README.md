@@ -5,11 +5,17 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.8**, internal build **55**.
+Working version: **2.1.9**, internal build **56**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.1.9
+
+Version **2.1.9**, internal build **56**.
+
+- The installer now downloads FnMacBypass V44.12.0 (automatic replay recording gate) for new installations and **Repair installed Fortnite**, from the fixed release URL with SHA-256 verification.
 
 ## 2.1.8
 
