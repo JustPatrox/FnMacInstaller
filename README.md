@@ -5,11 +5,17 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.2.0**, internal build **57**.
+Working version: **2.2.1**, internal build **58**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.2.1
+
+Version **2.2.1**, internal build **58**.
+
+- Fixed installation failures caused by Finder information or resource forks during app signing. The installer removes these two attributes from staged copies only, preserving the source IPA and quarantine metadata.
 
 ## 2.2.0
 
