@@ -3,8 +3,10 @@
 #import <QuartzCore/CAMetalLayer.h>
 @interface AspectMetal:CAMetalLayer
 @property NSUInteger gravityWrites;
+@property NSUInteger queueWrites;
 @end
 @implementation AspectMetal
+-(void)setMaximumDrawableCount:(NSUInteger)value{self.queueWrites++;[super setMaximumDrawableCount:value];}
 -(void)setContentsGravity:(CALayerContentsGravity)value{self.gravityWrites++;[super setContentsGravity:value];}
 @end
 @interface FIOSView:NSObject
@@ -32,7 +34,12 @@ int main(void){@autoreleasepool{
  check(originalRenderDimensions==NULL,"LATE_RENDERER_NOT_HOOKED_BEFORE_AVAILABLE");
  rendererPending=NO;configureWindows();
  check(originalRenderDimensions!=NULL,"LATE_RENDERER_HOOKED_ON_WINDOW_CONFIGURATION");
+ layer.maximumDrawableCount=3;
+ NSUInteger before=layer.queueWrites;
+ BOOL sync=layer.displaySyncEnabled;
  [view UpdateRenderWidth:400 andHeight:900];
+ check(layer.maximumDrawableCount==2 && layer.queueWrites==before+1,"METAL_DOUBLE_BUFFERING");
+ check(layer.displaySyncEnabled==sync,"DISPLAY_SYNC_UNCHANGED");
  check(CGSizeEqualToSize(layer.drawableSize,CGSizeMake(400,900)) && view.originalCalls==1,"ORIGINAL_PORTRAIT_RENDER_RESOLUTION_PRESERVED");
  check([layer.contentsGravity isEqualToString:kCAGravityResizeAspect],"PORTRAIT_PRESENTATION_PRESERVES_ASPECT");
  check(CGColorEqualToColor(layer.backgroundColor,CGColorGetConstantColor(kCGColorBlack)),"LETTERBOX_BACKGROUND_BLACK");
@@ -41,6 +48,11 @@ int main(void){@autoreleasepool{
  check(layer.gravityWrites==writes && view.originalCalls==1001,"UNCHANGED_PRESENTATION_NO_REPEATED_SETTERS");
  [view UpdateRenderWidth:1920 andHeight:1080];
  check(CGSizeEqualToSize(layer.drawableSize,CGSizeMake(1920,1080)) && [layer.contentsGravity isEqualToString:kCAGravityResizeAspect],"LANDSCAPE_RESOLUTION_ALSO_PRESERVED");
+ check(layer.queueWrites==before+1,"NO_REPEATED_QUEUE_CHANGE");
+ AspectMetal *replacement=AspectMetal.layer;replacement.maximumDrawableCount=2;
+ NSUInteger initial=replacement.queueWrites;view.layer=replacement;
+ [view UpdateRenderWidth:1920 andHeight:1080];
+ check(replacement.maximumDrawableCount==2 && replacement.queueWrites==initial,"EXISTING_DOUBLE_BUFFER_UNTOUCHED");
  view.layer=CALayer.layer;[view UpdateRenderWidth:100 andHeight:200];check([view.layer.contentsGravity isEqualToString:kCAGravityResize],"NON_METAL_LAYERS_UNTOUCHED");
  printf("DRAWABLE_ASPECT=%s\n",failed?"FAIL":"PASS");return failed;
 }}

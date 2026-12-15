@@ -84,20 +84,26 @@ extension AppDelegate {
             }
             try InstallTransaction.ensureClosed(target)
         } catch { alert("Compatibility Profile", error.localizedDescription); return }
+        installBundledRuntime(target:target,template:template,profile:profile)
+    }
+    func installBundledRuntime(target:URL,template:URL,profile:FnMacCompatibilityProfile?) {
+        updatingRuntime=true
         busy = true; setBusyControls(true); profileSelector.isEnabled = false
         profileApplyButton.isEnabled = false; profileLocateButton?.isEnabled = false
         profileStatus.stringValue = "Updating compatibility components only…"
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try CompatibilityRuntime.enable(in: target, from: template,supportedGameVersions:SupportedBuilds.supportedVersions) }
             DispatchQueue.main.async {
-                self.busy = false; self.setBusyControls(false); self.profileSelector.isEnabled = true
+                self.updatingRuntime=false; self.busy = false; self.setBusyControls(false); self.profileSelector.isEnabled = true
                 self.profileApplyButton.isEnabled = true; self.profileLocateButton?.isEnabled = true
                 switch result {
                 case .success:
-                    FnMacCompatibilityProfile.select(profile, in: FnMacOptions.defaults)
+                    if let profile { FnMacCompatibilityProfile.select(profile, in: FnMacOptions.defaults) }
+                    self.runtimeStatusTarget=nil
                     self.syncProfilesPanel()
+                    if profile == nil {self.alert("Fortnite runtime updated","Your compatibility profile and game data were preserved. The update takes effect next time you open Fortnite.")}
                 case .failure(let error):
-                    self.syncProfilesPanel(); self.alert("Profile was not applied", error.localizedDescription)
+                    self.syncProfilesPanel(); self.alert(profile == nil ? "Runtime update failed" : "Profile was not applied", error.localizedDescription)
                 }
             }
         }

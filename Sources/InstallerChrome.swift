@@ -117,6 +117,9 @@ final class LaunchModel:ObservableObject {
     @Published var notesExpanded=false
     @Published var page=LaunchPage.install
     @Published var busy=false
+    @Published var runtimeNotice:String?
+    @Published var runtimeActionEnabled=false
+    var runtimeAction:()->Void={}
     @Published var entries:[IPAEntry]=[]
     @Published var selection=0
     @Published var loading=true
@@ -244,6 +247,18 @@ struct LaunchShell:View {
                         .keyboardShortcut(KeyEquivalent(Character(String(tab.rawValue+1))),modifiers:.command)
                     }
                 }.animation(movement,value:model.page).frame(height:ui(45)).background {GlassPlate()}.overlay(RoundedRectangle(cornerRadius:ui(14)).strokeBorder(Color.primary.opacity(0.10),lineWidth:0.7).allowsHitTesting(false)).padding(.horizontal,ui(20)).padding(.top,ui(10)).padding(.bottom,ui(13))
+                if let notice=model.runtimeNotice {
+                    Button(action:model.runtimeAction) {
+                        HStack(spacing:ui(8)) {
+                            Image(systemName:"arrow.triangle.2.circlepath").foregroundStyle(lilac)
+                            Text(notice).lineLimit(2).minimumScaleFactor(0.85)
+                            Spacer(minLength:ui(4))
+                            Text("Update Runtime").fontWeight(.semibold).fixedSize().foregroundStyle(lilac)
+                        }.font(.system(size:ui(12))).padding(.horizontal,ui(12)).frame(maxWidth:.infinity,minHeight:ui(36))
+                         .background(brand.opacity(0.23),in:RoundedRectangle(cornerRadius:ui(9))).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(model.busy || !model.runtimeActionEnabled)
+                     .accessibilityIdentifier("installer.runtime.bundled").padding(.horizontal,ui(20)).padding(.bottom,ui(8))
+                }
                 ZStack {
                     switch model.page {
                     case .install: catalogue

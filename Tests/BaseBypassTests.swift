@@ -85,8 +85,10 @@ let extraFolder=alias.deletingLastPathComponent()
 let stale=extraFolder.appendingPathComponent("FnMacBypass-V44.10.2.dylib")
 let duplicate=extraFolder.appendingPathComponent(BypassDownload.name)
 let unrelated=extraFolder.appendingPathComponent("Keep.dylib")
-for file in [stale,duplicate,unrelated] { try fixture.write(to:file) }
+let previousVersion=extraFolder.appendingPathComponent("FnMacBypass-V44.12.0.dylib")
+for file in [stale,duplicate,unrelated,previousVersion] { try fixture.write(to:file) }
 try Compatibility.installBypass(verified,into:staged)
+baseCheck(!fm.fileExists(atPath:previousVersion.path),"PREVIOUS_VERSION_REMOVED")
 baseCheck(!fm.fileExists(atPath:stale.path) && !fm.fileExists(atPath:duplicate.path),"EXTRA_COPIES_REMOVED")
 baseCheck(try Data(contentsOf:unrelated)==fixture,"UNRELATED_LIBRARY_PRESERVED")
 try fixture.write(to:stale)

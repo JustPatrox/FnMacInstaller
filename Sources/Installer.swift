@@ -446,7 +446,7 @@ enum Compatibility {
         }
         try bypass.data.write(to:target,options:.atomic)
         try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:target.path)
-        let redundant = ["FnMacBypass-V44.10.2.dylib", bypass.name].filter { $0 != bypassLinkedName }
+        let redundant = ["FnMacBypass-V44.10.2.dylib", "FnMacBypass-V44.12.0.dylib", bypass.name].filter { $0 != bypassLinkedName }
         let extras = try fm.contentsOfDirectory(at:frameworks,includingPropertiesForKeys:nil).filter { redundant.contains($0.lastPathComponent) }
         guard !extras.isEmpty else { return }
         for file in extras {
@@ -555,7 +555,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.1.9 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.2.0 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
@@ -683,6 +683,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     let runtimeUpdateButton=NSButton(title:"Check Runtime Updates…",target:nil,action:nil)
     let runtimeUpdateStatus=NSTextField(wrappingLabelWithString:"")
     var runtimeStatusTarget:URL?
+    var runtimeStatusBuild:Int?
     var updatingRuntime=false
     var checkingUpdates = false
     var preparedInstallerUpdate:PreparedInstallerUpdate?
@@ -960,6 +961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
                 self.outputLabel.stringValue = self.installLocationText(self.outputURL)
                 self.outputLabel.toolTip = self.outputURL.path
                 UserDefaults.standard.set(self.outputURL.path, forKey: "OutputDirectory")
+                self.syncRuntimeUpdateControls()
             }
         }
     }
@@ -1031,7 +1033,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTo
     func finished(_ install: Installation) {
         status.stringValue = "Installed: " + install.app.lastPathComponent
         resultURL=install.app
-        if let backup=install.backup {repairBackupURL=backup;syncProfilesPanel()}
+        if let backup=install.backup {repairBackupURL=backup}
+        syncProfilesPanel()
         launcher.transferScene = .complete;launcher.hasProgress=true
         launcher.transferMessage="Saved to "+install.app.path+(install.backup.map{"\nPrevious app backed up at "+$0.path} ?? "")+(install.experimental ? "\nExperimental build: compatibility has not been validated." : "")
     }

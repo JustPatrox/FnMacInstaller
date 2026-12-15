@@ -5,11 +5,22 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.1.9**, internal build **56**.
+Working version: **2.2.0**, internal build **57**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+## 2.2.0
+
+Version **2.2.0**, internal build **57**.
+
+- New installations and Repair installed Fortnite use V44.14.0 in place of V44.12.0 and remove unreferenced V44.12.0 duplicates.
+
+- A persistent Update Runtime banner compares your selected managed Fortnite installation with the bundled runtime on startup and when returning to the installer. Quit Fortnite and click the banner to update offline without changing your profile or reinstalling the IPA.
+
+- The render view now uses two Metal drawables instead of three to reduce stalls with the graphics panel open. This leaves VSync and the selected FPS limit unchanged.
+- Low Input Latency now defaults to on for FnMac Graphics (KBM) when no preference has been saved. You can switch it off in Graphics → Input. Saved preferences, VSync and FPS limits are unchanged.
 
 ## 2.1.9
 

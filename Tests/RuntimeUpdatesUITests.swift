@@ -30,6 +30,26 @@ controller.busy=false;controller.syncRuntimeUpdateControls();runtimeUICheck(butt
 controller.profileTargetURL=root.appendingPathComponent("Missing.app");controller.syncProfilesPanel()
 runtimeUICheck(!button.isEnabled && controller.runtimeUpdateStatus.stringValue.contains("Select an installed"),"MISSING_TARGET_EXPLAINS_DISABLED_BUTTON")
 controller.profileTargetURL=target;controller.syncProfilesPanel()
+let bundled=root.appendingPathComponent("Bundled.app")
+try FileManager.default.createDirectory(at:bundled.appendingPathComponent("Contents"),withIntermediateDirectories:true)
+func simulateRuntime(_ build:Int,_ version:String)throws {
+ try PropertyListSerialization.data(fromPropertyList:["CFBundleVersion":String(build),"CFBundleShortVersionString":version],format:.xml,options:0).write(to:bundled.appendingPathComponent("Contents/Info.plist"),options:.atomic)
+ controller.syncRuntimeUpdateControls(template:bundled)
+}
+try simulateRuntime(57,"2.2.0")
+runtimeUICheck(controller.launcher.runtimeNotice=="Fortnite runtime 2.1.2 → 2.2.0 available" && controller.launcher.runtimeActionEnabled,"RUNTIME_OFFLINE_NOTICE")
+controller.checkingUpdates=true;controller.syncRuntimeUpdateControls(template:bundled)
+runtimeUICheck(!controller.launcher.runtimeActionEnabled,"RUNTIME_NOTICE_LOCKED_DURING_CHECK")
+controller.checkingUpdates=false
+try simulateRuntime(49,"2.1.2")
+runtimeUICheck(controller.launcher.runtimeNotice==nil,"RUNTIME_NO_EQUAL_OFFER")
+try simulateRuntime(48,"2.1.1")
+runtimeUICheck(controller.launcher.runtimeNotice==nil,"RUNTIME_NO_DOWNGRADE_OFFER")
+controller.profileTargetURL=root.appendingPathComponent("Missing.app")
+try simulateRuntime(57,"2.2.0")
+runtimeUICheck(controller.launcher.runtimeNotice==nil,"RUNTIME_NO_UNMANAGED_OFFER")
+controller.profileTargetURL=target
+controller.syncRuntimeUpdateControls(template:bundled)
 for size in [InstallerUIScale.defaultWindow,InstallerUIScale.minimumWindow] {
  controller.window.setContentSize(size);RunLoop.main.run(until:Date(timeIntervalSinceNow:0.15));content.layoutSubtreeIfNeeded()
  let rect=button.convert(button.bounds,to:content)

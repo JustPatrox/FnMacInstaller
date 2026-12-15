@@ -54,6 +54,16 @@ static void refresh(FIOSView *v) {
 static int failed;
 static void check(BOOL value,const char *name){printf("%s=%s\n",name,value?"PASS":"FAIL");if(!value)failed=1;}
 int main(void){@autoreleasepool{
+ NSString *key=@"fnkbm.gfx3.queue";
+ NSString *domain=[@"local.fnmac.test." stringByAppendingString:NSUUID.UUID.UUIDString];
+ NSUserDefaults *prefs=[[NSUserDefaults alloc] initWithSuiteName:domain];
+ check([prefs boolForKey:key],"LOW_LATENCY_DEFAULT_ON");
+ check(![prefs persistentDomainForName:domain][key],"DEFAULT_NOT_WRITTEN_TO_DISK");
+ [prefs setBool:NO forKey:key];
+ check(![[[NSUserDefaults alloc] initWithSuiteName:domain] boolForKey:key],"LOW_LATENCY_SAVED_OFF");
+ [prefs setBool:YES forKey:key];
+ check([prefs boolForKey:key],"LOW_LATENCY_SAVED_ON");
+ [prefs removePersistentDomainForName:domain];
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
  fixtureHome=[NSTemporaryDirectory() stringByAppendingPathComponent:[@"FnMacPerf-" stringByAppendingString:NSUUID.UUID.UUIDString]];
  [NSFileManager.defaultManager createDirectoryAtPath:[fixtureHome stringByAppendingPathComponent:@"Documents"] withIntermediateDirectories:YES attributes:nil error:nil];

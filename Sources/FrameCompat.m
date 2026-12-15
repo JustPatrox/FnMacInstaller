@@ -92,6 +92,11 @@ static void preserveDrawableAspect(id view) {
     Class metal=NSClassFromString(@"CAMetalLayer");
     if(!metal || ![layer isKindOfClass:metal])return;
     CALayer *surface=layer;
+    CAMetalLayer *swapchain=layer;
+    if(swapchain.maximumDrawableCount==3) {
+        swapchain.maximumDrawableCount=2;
+        displayLog([NSString stringWithFormat:@"Metal drawable count: %lu",(unsigned long)swapchain.maximumDrawableCount]);
+    }
     CGColorRef black=CGColorGetConstantColor(kCGColorBlack);
     BOOL gravityChanged=![surface.contentsGravity isEqualToString:kCAGravityResizeAspect];
     BOOL backgroundChanged=!surface.backgroundColor || !CGColorEqualToColor(surface.backgroundColor,black);
@@ -537,7 +542,7 @@ __attribute__((constructor)) static void loadFrameAdapter(void) {
     @autoreleasepool {
         NSProcessInfo.processInfo.processName = @"Fortnite";
         observeWindowedLaunch();
-        [NSUserDefaults.standardUserDefaults registerDefaults:@{@"fnmactweak.borderlessWindowEnabled": @NO}];
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{@"fnmactweak.borderlessWindowEnabled": @NO, @"fnkbm.gfx3.queue": @1}];
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             NSWindow *window=note.object;
             if(!gameWindow(window))return;

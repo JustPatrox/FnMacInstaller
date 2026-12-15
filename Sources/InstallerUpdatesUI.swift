@@ -47,15 +47,45 @@ extension AppDelegate {
 }
 
 extension AppDelegate {
-    func syncRuntimeUpdateControls() {
+    func applicationDidBecomeActive(_ notification:Notification) {
+        guard window != nil, !busy, !checkingUpdates else {return}
+        syncRuntimeUpdateControls()
+    }
+    func syncRuntimeUpdateControls(template:URL? = Bundle.main.resourceURL?.appendingPathComponent("Fortnite.app")) {
         let target=profileApplication()
         let installed=(try? InstallTransaction.existing(at:target)) != nil
         runtimeUpdateButton.isEnabled = installed && !busy && !checkingUpdates
-        if runtimeStatusTarget != target || runtimeUpdateStatus.stringValue.isEmpty {
+        let installedBuild=installed ? ReleaseUpdater.build(target) : 0
+        let bundledBuild=template.map(ReleaseUpdater.build) ?? 0
+        if installedBuild>0, bundledBuild>installedBuild, let template {
+            let old=(try? ReleaseUpdater.plist(target.appendingPathComponent("Contents/Info.plist"))["CFBundleShortVersionString"]) as? String ?? "build \(installedBuild)"
+            let new=(try? ReleaseUpdater.plist(template.appendingPathComponent("Contents/Info.plist"))["CFBundleShortVersionString"]) as? String ?? "build \(bundledBuild)"
+            launcher.runtimeNotice=updatingRuntime ? "Updating Fortnite runtime…" : "Fortnite runtime \(old) → \(new) available"
+            launcher.runtimeActionEnabled = !busy && !checkingUpdates && !updatingRuntime
+            launcher.runtimeAction={ [weak self] in self?.applyBundledRuntime(target:target,build:installedBuild) }
+        } else {
+            launcher.runtimeNotice=nil
+            launcher.runtimeActionEnabled=false
+            launcher.runtimeAction={}
+        }
+        if runtimeStatusTarget != target || runtimeStatusBuild != installedBuild || runtimeUpdateStatus.stringValue.isEmpty {
+            runtimeStatusBuild=installedBuild
             runtimeStatusTarget=target
             let version=(try? ReleaseUpdater.plist(target.appendingPathComponent("Contents/Info.plist"))["CFBundleShortVersionString"]) as? String ?? "Unknown"
             runtimeUpdateStatus.stringValue=installed ? "Fortnite runtime: \(version) (\(ReleaseUpdater.build(target))). Automatic checks are eligible every 2 hours at startup; manual checks run immediately." : "Select an installed Fortnite.app in Compatibility profile to check its runtime."
         }
+    }
+    func applyBundledRuntime(target:URL,build:Int) {
+        guard !busy,!checkingUpdates,!updatingRuntime,window.attachedSheet==nil else {return}
+        guard let template=Bundle.main.resourceURL?.appendingPathComponent("Fortnite.app"),
+              target==profileApplication(),ReleaseUpdater.build(target)==build,build>0,
+              ReleaseUpdater.build(template)>build,(try? InstallTransaction.existing(at:target)) != nil else {
+            syncRuntimeUpdateControls()
+            return
+        }
+        do {try InstallTransaction.ensureClosed(target)}
+        catch {alert("Quit Fortnite before updating",error.localizedDescription);return}
+        installBundledRuntime(target:target,template:template,profile:nil)
     }
     @objc func manualRuntimeUpdateCheck() {
         guard !busy,!checkingUpdates else{return}
@@ -74,7 +104,7 @@ extension AppDelegate {
                 case .success(let check):
                     guard let update=check.update else {
                         self.checkingUpdates=false;self.setBusyControls(false)
-                        self.runtimeUpdateStatus.stringValue="Fortnite runtime \(check.version) (\(check.build)) is up to date."
+                        self.runtimeUpdateStatus.stringValue=self.launcher.runtimeNotice ?? "Fortnite runtime \(check.version) (\(check.build)) is up to date."
                         return
                     }
                     let dialog=NSAlert();dialog.messageText="Fortnite runtime \(update.manifest.version) is available"
