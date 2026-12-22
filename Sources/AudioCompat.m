@@ -20,33 +20,58 @@ static void record(NSString *message) {
         @catch (NSException *exception) { /* Diagnostics never alter the method result. */ }
     }
 }
-static BOOL (*oldSimple)(id,SEL,NSString *,NSError **);
-static BOOL (*oldOptions)(id,SEL,NSString *,NSUInteger,NSError **);
-static BOOL (*oldModeOptions)(id,SEL,NSString *,NSString *,NSUInteger,NSError **);
-static BOOL (*oldPolicy)(id,SEL,NSString *,NSString *,NSUInteger,NSUInteger,NSError **);
 static BOOL (*oldMode)(id,SEL,NSString *,NSError **);
-static BOOL simple(id self,SEL cmd,NSString *category,NSError **error) {
-    return oldSimple(self,cmd,isInputCategory(category)?Playback:category,error);
-}
-static BOOL options(id self,SEL cmd,NSString *category,NSUInteger flags,NSError **error) {
-    BOOL change=isInputCategory(category);
-    return oldOptions(self,cmd,change?Playback:category,change?(flags&3UL):flags,error);
-}
-static BOOL modeOptions(id self,SEL cmd,NSString *category,NSString *mode,NSUInteger flags,NSError **error) {
-    BOOL change=isInputCategory(category);
-    if (change) record(@"PlayAndRecord/Record → Playback; microphone remains disabled.");
-    return oldModeOptions(self,cmd,change?Playback:category,change?DefaultMode:mode,change?(flags&3UL):flags,error);
-}
-static BOOL policy(id self,SEL cmd,NSString *category,NSString *mode,NSUInteger route,NSUInteger flags,NSError **error) {
-    BOOL change=isInputCategory(category);
-    return oldPolicy(self,cmd,change?Playback:category,change?DefaultMode:mode,route,change?(flags&3UL):flags,error);
-}
 static BOOL sessionMode(id self,SEL cmd,NSString *mode,NSError **error) {
     NSString *category=((id(*)(id,SEL))objc_msgSend)(self,sel_registerName("category"));
     BOOL voice=[mode isEqualToString:@"AVAudioSessionModeVoiceChat"] ||
                [mode isEqualToString:@"AVAudioSessionModeGameChat"] ||
                [mode isEqualToString:@"AVAudioSessionModeVideoChat"];
     return oldMode(self,cmd,[category isEqualToString:Playback]&&voice?DefaultMode:mode,error);
+}
+static NSString *describePorts(id ports) {
+    if(![ports isKindOfClass:[NSArray class]])return @"( )";
+    NSMutableArray *items=[NSMutableArray array];
+    for(id port in (NSArray *)ports) {
+        NSString *name=[port respondsToSelector:sel_registerName("portName")]?((id(*)(id,SEL))objc_msgSend)(port,sel_registerName("portName")):nil;
+        NSString *type=[port respondsToSelector:sel_registerName("portType")]?((id(*)(id,SEL))objc_msgSend)(port,sel_registerName("portType")):nil;
+        [items addObject:[NSString stringWithFormat:@"%@[%@]",name?:@"?",type?:@"?"]];
+    }
+    return [NSString stringWithFormat:@"(%@)",[items componentsJoinedByString:@", "]];
+}
+static NSUInteger currentInputCount(id session) {
+    if(![session respondsToSelector:sel_registerName("currentRoute")])return 0;
+    id route=((id(*)(id,SEL))objc_msgSend)(session,sel_registerName("currentRoute"));
+    id inputs=[route respondsToSelector:sel_registerName("inputs")]?((id(*)(id,SEL))objc_msgSend)(route,sel_registerName("inputs")):nil;
+    return [inputs isKindOfClass:[NSArray class]]?[(NSArray *)inputs count]:0;
+}
+static void recordInputDiagnostics(id session) {
+    id route=[session respondsToSelector:sel_registerName("currentRoute")]?((id(*)(id,SEL))objc_msgSend)(session,sel_registerName("currentRoute")):nil;
+    id inputs=[route respondsToSelector:sel_registerName("inputs")]?((id(*)(id,SEL))objc_msgSend)(route,sel_registerName("inputs")):nil;
+    id outputs=[route respondsToSelector:sel_registerName("outputs")]?((id(*)(id,SEL))objc_msgSend)(route,sel_registerName("outputs")):nil;
+    record([NSString stringWithFormat:@"MICDIAG route inputs=%@ outputs=%@",describePorts(inputs),describePorts(outputs)]);
+    id available=[session respondsToSelector:sel_registerName("availableInputs")]?((id(*)(id,SEL))objc_msgSend)(session,sel_registerName("availableInputs")):nil;
+    record([NSString stringWithFormat:@"MICDIAG availableInputs=%@",describePorts(available)]);
+    NSString *inputAvailable=[session respondsToSelector:sel_registerName("isInputAvailable")]?
+        [NSString stringWithFormat:@"%d",((BOOL(*)(id,SEL))objc_msgSend)(session,sel_registerName("isInputAvailable"))]:@"unsupported";
+    id preferred=[session respondsToSelector:sel_registerName("preferredInput")]?((id(*)(id,SEL))objc_msgSend)(session,sel_registerName("preferredInput")):nil;
+    NSString *permission=@"unsupported";
+    if([session respondsToSelector:sel_registerName("recordPermission")]) {
+        NSUInteger value=((NSUInteger(*)(id,SEL))objc_msgSend)(session,sel_registerName("recordPermission"));
+        NSString *label=value==0x756e6474?@"undetermined":value==0x64656e79?@"denied":value==0x67726e74?@"granted":@"unknown";
+        permission=[NSString stringWithFormat:@"%@(0x%lx)",label,(unsigned long)value];
+    }
+    record([NSString stringWithFormat:@"MICDIAG isInputAvailable=%@ preferredInput=%@ recordPermission=%@",
+        inputAvailable,preferred?describePorts(@[preferred]):@"none",permission]);
+}
+static void observeRouteChanges(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"AVAudioSessionRouteChangeNotification" object:nil queue:nil usingBlock:^(NSNotification *note) {
+            id reason=note.userInfo[@"AVAudioSessionRouteChangeReasonKey"];
+            id session=((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"AVAudioSession"),sel_registerName("sharedInstance"));
+            record([NSString stringWithFormat:@"MICDIAG routeChange reason=%@ inputs=%lu",reason?:@"?",(unsigned long)currentInputCount(session)]);
+        }];
+    });
 }
 static BOOL installed=NO;
 static void installAdapter(void) {
@@ -57,18 +82,21 @@ static void installAdapter(void) {
     Method method=class_getInstanceMethod(cls,sel_registerName(selector)); \
     if(method)storage=(__typeof__(storage))method_setImplementation(method,(IMP)replacement); \
 } while(0)
-    HOOK("setCategory:error:",simple,oldSimple);
-    HOOK("setCategory:withOptions:error:",options,oldOptions);
-    HOOK("setCategory:mode:options:error:",modeOptions,oldModeOptions);
-    HOOK("setCategory:mode:routeSharingPolicy:options:error:",policy,oldPolicy);
     HOOK("setMode:error:",sessionMode,oldMode);
     installed=YES;
-    record(@"Output-only session adapter installed. Real API results are preserved.");
+    observeRouteChanges();
+    record(@"Session adapter installed. Input categories pass through unchanged.");
 }
 static void activatePlayback(void) {
     installAdapter();
     if(!installed)return;
     id session=((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"AVAudioSession"),sel_registerName("sharedInstance"));
+    NSString *current=((id(*)(id,SEL))objc_msgSend)(session,sel_registerName("category"));
+    if(isInputCategory(current)) {
+        record([NSString stringWithFormat:@"Input category %@ kept; playback activation skipped.",current]);
+        recordInputDiagnostics(session);
+        return;
+    }
     NSError *error=nil;
     SEL category=sel_registerName("setCategory:mode:options:error:");
     if([session respondsToSelector:category]) {
