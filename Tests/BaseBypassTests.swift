@@ -21,38 +21,21 @@ let gameURL=testRoot.appendingPathComponent("Game")
 let fixture=try Data(contentsOf:fixtureURL)
 let game=try Data(contentsOf:gameURL)
 let fixtureHash=ReleaseUpdater.hash(fixture),gameHash=ReleaseUpdater.hash(game)
-let checksum=Data((fixtureHash+"  "+BypassDownload.name+"\n").utf8)
 var requests=[(URL,Int)]()
-let verified=try Compatibility.downloadBypass {url,limit in
+let verified=try Compatibility.downloadBypass(expected:fixtureHash) {url,limit in
     requests.append((url,limit))
-    if url==BypassDownload.checksumURL {return checksum}
     if url==BypassDownload.dylibURL {return fixture}
     throw InstallError(message:"Unexpected fixture URL")
 }
-baseCheck(requests.count==2 && requests[0].0==BypassDownload.checksumURL && requests[1].0==BypassDownload.dylibURL,"FIXED_CHECKSUM_THEN_PAYLOAD_URLS")
-baseCheck(requests[0].1==1024 && requests[1].1==64*1024*1024,"BOUNDED_CHECKSUM_AND_PAYLOAD_LIMITS")
-baseCheck(requests.allSatisfy{$0.0.host=="github.com"} && !requests.contains{$0.0.host=="api.github.com"},"NO_RELEASE_API_LOOKUP")
+baseCheck(requests.count==1 && requests[0].0==BypassDownload.dylibURL,"PINNED_DIGEST_ONLY_FETCHES_PAYLOAD")
+baseCheck(requests[0].1==64*1024*1024,"BOUNDED_PAYLOAD_LIMIT")
+baseCheck(requests[0].0.host=="github.com","NO_RELEASE_API_LOOKUP")
 baseCheck(verified.data==fixture && verified.sha256==fixtureHash && verified.name==BypassDownload.name && verified.version==BypassDownload.version,"VERIFIED_DOWNLOAD_RECEIPT")
-baseReject("CHECKSUM_NETWORK_FAILURE_STOPS") {_ = try Compatibility.downloadBypass {_,_ in throw InstallError(message:"offline")}}
-var payloadNetworkCalls=0
-baseReject("PAYLOAD_NETWORK_FAILURE_STOPS") {
-    _ = try Compatibility.downloadBypass {url,_ in
-        payloadNetworkCalls+=1
-        if url==BypassDownload.checksumURL {return checksum}
-        throw InstallError(message:"offline")
-    }
-}
-baseCheck(payloadNetworkCalls==2,"PAYLOAD_NETWORK_FAILURE_REQUEST_COUNT")
-var invalidChecksumCalls=0
-baseReject("INVALID_CHECKSUM_STOPS_BEFORE_PAYLOAD") {
-    _ = try Compatibility.downloadBypass {_,_ in invalidChecksumCalls+=1;return Data("not-a-sha256".utf8)}
-}
-baseCheck(invalidChecksumCalls==1,"INVALID_CHECKSUM_NO_PAYLOAD_REQUEST")
-baseReject("OVERSIZE_CHECKSUM_REJECTED") {_ = try Compatibility.downloadBypass {_,_ in Data(repeating:0x61,count:1025)}}
-baseReject("SHA_MISMATCH_REJECTED") {_ = try Compatibility.downloadBypass {url,_ in url==BypassDownload.checksumURL ? Data(String(repeating:"0",count:64).utf8) : fixture}}
+baseReject("PAYLOAD_NETWORK_FAILURE_STOPS") {_ = try Compatibility.downloadBypass(expected:fixtureHash) {_,_ in throw InstallError(message:"offline")}}
+baseReject("REPLACED_RELEASE_ASSET_REJECTED_BY_DEFAULT_PIN") {_ = try Compatibility.downloadBypass {_,_ in fixture}}
+baseReject("SHA_MISMATCH_REJECTED") {_ = try Compatibility.downloadBypass(expected:String(repeating:"0",count:64)) {_,_ in fixture}}
 func rejectPayload(_ bytes:Data,_ name:String) {
-    let sha=Data(ReleaseUpdater.hash(bytes).utf8)
-    baseReject(name) {_ = try Compatibility.downloadBypass {url,_ in url==BypassDownload.checksumURL ? sha : bytes}}
+    baseReject(name) {_ = try Compatibility.downloadBypass(expected:ReleaseUpdater.hash(bytes)) {_,_ in bytes}}
 }
 rejectPayload(Data(fixture.prefix(40)),"MATCHING_HASH_TRUNCATED_DYLIB_REJECTED")
 var wrongType=fixture;AdapterLoader.put(2,&wrongType,12)
@@ -75,7 +58,6 @@ func oldBase(_ app:URL)throws->URL {
     return target
 }
 func fetchFixture(_ url:URL,_ limit:Int)throws->Data {
-    if url==BypassDownload.checksumURL {return checksum}
     if url==BypassDownload.dylibURL {return fixture}
     throw InstallError(message:"Unexpected fixture URL")
 }
@@ -147,10 +129,7 @@ let failed=try fakeApp("Failed.app")
 let failedAlias=try oldBase(failed)
 let oldBytes=try Data(contentsOf:failedAlias)
 baseReject("PREPARATION_FAILED_FETCH_STOPS") {
-    try Compatibility.prepare(failed,scratch:testRoot,optionalDylibs:[entry],bypassFetcher:{url,_ in
-        if url==BypassDownload.checksumURL {return checksum}
-        throw InstallError(message:"offline")
-    })
+    try Compatibility.prepare(failed,scratch:testRoot,optionalDylibs:[entry],bypassDigest:fixtureHash,bypassFetcher:{_,_ in throw InstallError(message:"offline")})
 }
 baseCheck(try Data(contentsOf:failedAlias)==oldBytes && Data(contentsOf:failed.appendingPathComponent("Game"))==game,"FAILED_FETCH_PRESERVES_OLD_BASE_AND_GAME")
 baseCheck(!fm.fileExists(atPath:failed.appendingPathComponent("Frameworks/FnMacOptional").path),"FAILED_FETCH_NO_OPTIONAL_DIRECTORY")
@@ -173,14 +152,14 @@ baseCheck(try Data(contentsOf:outsideFile)==fixture,"LINK_TARGET_CONTENT_PRESERV
 let noExtras=try fakeApp("NoExtras.app")
 let noExtrasAlias=try oldBase(noExtras)
 var messages=[String](),noExtraCalls=0
-try Compatibility.prepare(noExtras,scratch:testRoot,bypassFetcher:{url,limit in noExtraCalls+=1;return try fetchFixture(url,limit)},progress:{messages.append($0)})
-baseCheck(noExtraCalls==2 && fm.fileExists(atPath:noExtrasAlias.path),"EMPTY_OPTIONAL_SELECTION_STILL_DOWNLOADS_BASE")
+try Compatibility.prepare(noExtras,scratch:testRoot,bypassDigest:fixtureHash,bypassFetcher:{url,limit in noExtraCalls+=1;return try fetchFixture(url,limit)},progress:{messages.append($0)})
+baseCheck(noExtraCalls==1 && fm.fileExists(atPath:noExtrasAlias.path),"EMPTY_OPTIONAL_SELECTION_STILL_DOWNLOADS_BASE")
 baseCheck(!fm.fileExists(atPath:noExtras.appendingPathComponent("Frameworks/FnMacOptional").path),"EMPTY_OPTIONAL_SELECTION_NO_EXTRA_DIRECTORY")
 baseCheck(messages.first=="Downloading and verifying base compatibility library…" && messages.last=="Applying compatibility fixes and local signing…","BASE_DOWNLOAD_INSTALL_PROGRESS")
 let result=try Installer.command("/usr/bin/codesign",["--verify","--deep","--strict",noExtras.path],log:testRoot.appendingPathComponent("no-extras-signature.log"))
 baseCheck(result.status==0,"NO_EXTRAS_FINAL_DEEP_STRICT_SIGNATURE")
 let withExtras=try fakeApp("WithExtras.app")
-try Compatibility.prepare(withExtras,scratch:testRoot,optionalDylibs:[entry],bypassFetcher:fetchFixture)
+try Compatibility.prepare(withExtras,scratch:testRoot,optionalDylibs:[entry],bypassDigest:fixtureHash,bypassFetcher:fetchFixture)
 let extraResult=try Installer.command("/usr/bin/codesign",["--verify","--deep","--strict",withExtras.path],log:testRoot.appendingPathComponent("extras-signature.log"))
 baseCheck(extraResult.status==0,"WITH_EXTRAS_FINAL_DEEP_STRICT_SIGNATURE")
 let dependencies=try AdapterLoader.dependencies(AdapterLoader.commands(Data(contentsOf:withExtras.appendingPathComponent("Game"))))

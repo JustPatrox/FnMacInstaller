@@ -87,8 +87,7 @@ func repairFixture(_ name:String,identifier:String="local.fnmacinstaller.fortnit
 var fetchCount=0
 func repairedPayload()throws->Compatibility.DownloadedBypass {
     fetchCount+=1
-    return try Compatibility.downloadBypass {url,limit in
-        if url==BypassDownload.checksumURL {return Data(ReleaseUpdater.hash(newLibrary).utf8)}
+    return try Compatibility.downloadBypass(expected:ReleaseUpdater.hash(newLibrary)) {url,_ in
         if url==BypassDownload.dylibURL {return newLibrary}
         throw RepairFault()
     }

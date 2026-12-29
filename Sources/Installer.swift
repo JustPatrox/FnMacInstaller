@@ -432,16 +432,10 @@ enum Compatibility {
         var sha256:String {ReleaseUpdater.hash(data)}
     }
 
-    static func downloadBypass(fetch:(URL,Int)throws->Data = {try ReleaseUpdater.download($0,limit:$1)})throws->DownloadedBypass {
+    static func downloadBypass(expected:String = BypassDownload.sha256,fetch:(URL,Int)throws->Data = {try ReleaseUpdater.download($0,limit:$1)})throws->DownloadedBypass {
         let name=BypassDownload.name
-        guard BypassDownload.dylibURL.scheme=="https",BypassDownload.checksumURL.scheme=="https" else {
+        guard BypassDownload.dylibURL.scheme=="https" else {
             throw fail("The base compatibility library download URL is not HTTPS.")
-        }
-        let checksum:Data
-        do {checksum=try fetch(BypassDownload.checksumURL,1024)}
-        catch {throw fail("Could not download \(name).sha256: \(error.localizedDescription)")}
-        guard checksum.count<=1024,let expected=BypassDownload.digest(String(decoding:checksum,as:UTF8.self)) else {
-            throw fail("\(name).sha256 does not contain a valid SHA-256 digest.")
         }
         let data:Data
         do {data=try fetch(BypassDownload.dylibURL,bypassMaximumSize)}
@@ -569,10 +563,10 @@ enum Compatibility {
         return !hits.allSatisfy { hit in covered.contains { $0.lowerBound<=hit.lowerBound && hit.upperBound<=$0.upperBound } }
     }
 
-    static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil, optionalDylibs:[OptionalDylib] = [], bypassFetcher:(URL,Int)throws->Data = {try ReleaseUpdater.download($0,limit:$1)}, progress:(String)->Void = {_ in}) throws {
+    static func prepare(_ app: URL, scratch: URL, validation: BuildValidationReceipt? = nil, optionalDylibs:[OptionalDylib] = [], bypassDigest:String = BypassDownload.sha256, bypassFetcher:(URL,Int)throws->Data = {try ReleaseUpdater.download($0,limit:$1)}, progress:(String)->Void = {_ in}) throws {
         try OptionalDylibs.validateSelection(optionalDylibs)
         progress("Downloading and verifying base compatibility library…")
-        let bypass=try downloadBypass(fetch:bypassFetcher)
+        let bypass=try downloadBypass(expected:bypassDigest,fetch:bypassFetcher)
         try installBypass(bypass,into:app)
         let optional=try OptionalDylibs.install(optionalDylibs,into:app)
         progress("Applying compatibility fixes and local signing…")
@@ -581,7 +575,7 @@ enum Compatibility {
         }
         var binaries = [URL]()
         var bundles = [URL]()
-        var report = ["FnMacInstaller 2.2.1 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
+        var report = ["FnMacInstaller 2.2.2 — compatibility preparation", "Original IPA preserved. This copy uses local ad-hoc signing without an Apple ID.", "Compatibility adapters: memory estimate, landscape window, playback audio and UDP socket binding."]
         for case let item as URL in iterator {
             if ["app","appex","framework"].contains(item.pathExtension) { bundles.append(item) }
             guard (try item.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }

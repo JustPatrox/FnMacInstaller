@@ -5,11 +5,13 @@
 ## Unreleased
 
 <!-- working-version -->
-Working version: **2.2.1**, internal build **58**.
+Working version: **2.2.2**, internal build **59**.
 <!-- /working-version -->
 
 The working version is retained across pending edits. After publication, the next
 requested change starts the next patch version and internal build.
+
+- The base compatibility library is now verified against a SHA-256 built into the installer instead of the `.sha256` file published next to it, so replacing the release files can no longer pass verification. Changing `BypassDownload.version` also requires updating `BypassDownload.sha256` with the value printed by `Tools/SyncBypass.sh`.
 
 ## 2.2.1
 

@@ -62,16 +62,15 @@ try FileManager.default.copyItem(at:testRoot.appendingPathComponent("Game"),to:f
 try PropertyListSerialization.data(fromPropertyList:["CFBundleIdentifier":"local.fnmacfixture.game","CFBundleExecutable":"Game","CFBundlePackageType":"APPL","CFBundleName":"Fixture"],format:.xml,options:0).write(to:fakeApp.appendingPathComponent("Info.plist"))
 let localEntry=try OptionalDylibs.read(fixtureDylib)
 var baseRequests=[URL]()
-try Compatibility.prepare(fakeApp,scratch:testRoot,optionalDylibs:[localEntry],bypassFetcher:{url,limit in
+try Compatibility.prepare(fakeApp,scratch:testRoot,optionalDylibs:[localEntry],bypassDigest:ReleaseUpdater.hash(fixtureData),bypassFetcher:{url,limit in
     baseRequests.append(url)
     let bytes:Data
-    if url==BypassDownload.checksumURL {bytes=Data((ReleaseUpdater.hash(fixtureData)+"  "+BypassDownload.name+"\n").utf8)}
-    else if url==BypassDownload.dylibURL {bytes=fixtureData}
+    if url==BypassDownload.dylibURL {bytes=fixtureData}
     else {throw UpdateFailure(message:"Unexpected fixture URL")}
     workflowCheck(bytes.count<=limit,"BASE_FIXTURE_RESPONSE_WITHIN_LIMIT")
     return bytes
 })
-workflowCheck(baseRequests==[BypassDownload.checksumURL,BypassDownload.dylibURL],"BASE_LIBRARY_FETCH_SEPARATE_FROM_OPTIONAL_SELECTION")
+workflowCheck(baseRequests==[BypassDownload.dylibURL],"BASE_LIBRARY_FETCH_SEPARATE_FROM_OPTIONAL_SELECTION")
 let baseLibrary=fakeApp.appendingPathComponent("Frameworks/"+Compatibility.bypassLinkedName)
 let optionalLibrary=fakeApp.appendingPathComponent("Frameworks/FnMacOptional/Fixture.dylib")
 workflowCheck(baseLibrary != optionalLibrary && FileManager.default.fileExists(atPath:baseLibrary.path) && FileManager.default.fileExists(atPath:optionalLibrary.path),"BASE_AND_USER_OPTIONAL_LIBRARIES_INSTALLED_SEPARATELY")

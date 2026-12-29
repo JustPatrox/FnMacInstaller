@@ -35,11 +35,7 @@ enum BypassDownload {
     static let version = "44.14.0"
     static let name = "FnMacBypass-V44.14.0.dylib"
     static let dylibURL = URL(string: "https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.14.0/FnMacBypass-V44.14.0.dylib")!
-    static let checksumURL = URL(string: "https://github.com/AlexGRDev/FnMacInstaller/releases/download/bypass-V44.14.0/FnMacBypass-V44.14.0.dylib.sha256")!
-    static func digest(_ text: String) -> String? {
-        let value = (text.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? "").lowercased()
-        return value.count == 64 && value.allSatisfy({ $0.isHexDigit }) ? value : nil
-    }
+    static let sha256 = "e44869a42b56a5d0df5ad942ac78ea90a0c2d166eba2a08e135d9d4be33207ec"
     static func matches(_ data: Data, digest expected: String) -> Bool {
         !data.isEmpty && ReleaseUpdater.hash(data) == expected.lowercased()
     }
